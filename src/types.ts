@@ -1,5 +1,7 @@
 export type NavDestination =
   | 'overview'
+  | 'dashboard'
+  | 'planner'
   | 'calendar'
   | 'tasks'
   | 'pomodoro'
@@ -7,10 +9,14 @@ export type NavDestination =
   | 'library'
   | 'health'
   | 'finance'
+  | 'finance-life'
   | 'goals'
+  | 'gamification'
   | 'rank'
   | 'analytics'
   | 'spoon_feeder'
+  | 'ai-assistant'
+  | 'community'
   | 'settings';
 
 export type SubPageMap = {
@@ -108,6 +114,7 @@ export interface UserProfile {
   proteinTargetGrams?: number;
   waterTargetMl?: number;
   waterLoggedTodayMl?: number;
+  heightCm?: number;
   aiRoutineAutoApprove?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -186,9 +193,17 @@ export interface HealthLogRecord {
   date: string;
   title: string;
   weightKg?: number;
+  heightCm?: number;
+  bmi?: number;
+  bodyFatPct?: number;
   waistCm?: number;
   chestCm?: number;
+  hipsCm?: number;
   armsCm?: number;
+  bicepsCm?: number;
+  forearmsCm?: number;
+  thighsCm?: number;
+  calvesCm?: number;
   durationMinutes?: number;
   volumeKg?: number;
   rpe?: number;

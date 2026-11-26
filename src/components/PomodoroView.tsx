@@ -114,6 +114,8 @@ export const PomodoroView: React.FC = () => {
   const [showManualLogModal, setShowManualLogModal] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
   const [completionBanner, setCompletionBanner] = useState<string | null>(null);
+  const [isImmersiveRoom, setIsImmersiveRoom] = useState(false);
+  const [focusWorkStyle, setFocusWorkStyle] = useState<'study' | 'deep_work'>('study');
 
   const openTasks = useMemo(
     () => tasks.filter((t) => t.status !== 'completed'),
@@ -284,29 +286,155 @@ export const PomodoroView: React.FC = () => {
     setTimeout(() => setCompletionBanner(null), 5000);
   };
 
+  const handleSelectWorkStyle = (style: 'study' | 'deep_work') => {
+    setFocusWorkStyle(style);
+    if (style === 'study') {
+      updatePomodoroConfig({
+        category: 'Deep Study',
+        focusMinutesPreset: 25,
+        shortBreakMinutesPreset: 5,
+      });
+    } else {
+      updatePomodoroConfig({
+        category: 'Problem Solving',
+        focusMinutesPreset: 50,
+        shortBreakMinutesPreset: 10,
+      });
+    }
+  };
+
+  const [visualRoomTheme, setVisualRoomTheme] = useState<
+    'cozy_desk' | 'minimalist_office' | 'library' | 'rainy_window' | 'night_study'
+  >('night_study');
+
+  const VISUAL_ENVIRONMENTS: {
+    id: 'cozy_desk' | 'minimalist_office' | 'library' | 'rainy_window' | 'night_study';
+    title: string;
+    subtitle: string;
+    rpgEnv: StudyEnvironmentMode;
+    bgWall: string;
+    bgDesk: string;
+    windowColor: string;
+    lampGlow: string;
+  }[] = [
+    {
+      id: 'cozy_desk',
+      title: 'Cozy study desk',
+      subtitle: 'Warm lamp · soft rain',
+      rpgEnv: 'morning_study',
+      bgWall: '#E6DEC8',
+      bgDesk: '#B5895A',
+      windowColor: '#A9C5D3',
+      lampGlow: '#F5C469',
+    },
+    {
+      id: 'minimalist_office',
+      title: 'Minimalist office',
+      subtitle: 'Daylight · quiet keyboard',
+      rpgEnv: 'morning_study',
+      bgWall: '#EAECEF',
+      bgDesk: '#D5C7B2',
+      windowColor: '#CFE2EE',
+      lampGlow: '#FFFFFF',
+    },
+    {
+      id: 'library',
+      title: 'Library',
+      subtitle: 'Pages turning · distant footsteps',
+      rpgEnv: 'morning_study',
+      bgWall: '#3A2E25',
+      bgDesk: '#6E4F35',
+      windowColor: '#8B7355',
+      lampGlow: '#E8B85A',
+    },
+    {
+      id: 'rainy_window',
+      title: 'Rainy window',
+      subtitle: 'Steady rain · thunder',
+      rpgEnv: 'rainy_day',
+      bgWall: '#1F2F38',
+      bgDesk: '#4A3B2C',
+      windowColor: '#2B4758',
+      lampGlow: '#F0B952',
+    },
+    {
+      id: 'night_study',
+      title: 'Night study room',
+      subtitle: 'City lights · lo-fi piano',
+      rpgEnv: 'night_study',
+      bgWall: '#0F1A1E',
+      bgDesk: '#3A2E21',
+      windowColor: '#162834',
+      lampGlow: '#F4BE58',
+    },
+  ];
+
+  const activeLinkedLabel = useMemo(() => {
+    const mod = studyModules.find((m) => m.id === pomodoroState.linkedModuleId);
+    const item = studyItems.find((s) => s.id === pomodoroState.linkedStudyItemId);
+    const tsk = tasks.find((t) => t.id === pomodoroState.linkedTaskId);
+    if (mod && item) return `${mod.title} — ${item.title}`;
+    if (item) return item.title;
+    if (tsk) return tsk.title;
+    if (pomodoroState.customLabel) return pomodoroState.customLabel;
+    return `${pomodoroState.category} — Focus Session`;
+  }, [
+    studyModules,
+    studyItems,
+    tasks,
+    pomodoroState.linkedModuleId,
+    pomodoroState.linkedStudyItemId,
+    pomodoroState.linkedTaskId,
+    pomodoroState.customLabel,
+    pomodoroState.category,
+  ]);
+
   return (
     <div className="space-y-6 pb-10">
-      {/* Header */}
+      {/* Header — Matches Page 14 Visual Concept Book */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-            POMODORO FOCUS ENGINE · BACKGROUND TIMER · SOLE STUDY TIME SOURCE
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight mt-0.5">
-            Pomodoro &amp; Study Time Tracker
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            Focus{' '}
+            <span className="font-normal text-base text-[var(--text-muted)]">
+              — Pick a room, set a task, and work without distractions
+            </span>
           </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Runs accurately in the background across tabs and powers 100% of your Study Time metrics.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Study vs Deep Work Mode Switcher */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs">
+            <button
+              type="button"
+              onClick={() => handleSelectWorkStyle('study')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all ${
+                focusWorkStyle === 'study'
+                  ? 'bg-[#315C4C] text-[#FFFFFF]'
+                  : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              Study (25/5)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectWorkStyle('deep_work')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all ${
+                focusWorkStyle === 'deep_work'
+                  ? 'bg-[#315C4C] text-[#FFFFFF]'
+                  : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              Deep Work (50/10)
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => updatePomodoroConfig({ soundEnabled: !pomodoroState.soundEnabled })}
             className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors ${
               pomodoroState.soundEnabled
-                ? 'bg-[#9BB9A2]/15 border-[#9BB9A2]/40 text-[#9BB9A2]'
+                ? 'bg-[#DCE8DC] border-[#315C4C]/30 text-[#203F35]'
                 : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-muted)]'
             }`}
             title="Toggle completion sound chime"
@@ -321,40 +449,276 @@ export const PomodoroView: React.FC = () => {
 
           <button
             type="button"
-            onClick={requestPomodoroNotificationPermission}
-            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors ${
-              pomodoroState.browserNotificationsEnabled
-                ? 'bg-[#6EBF8B]/15 border-[#6EBF8B]/40 text-[#6EBF8B]'
-                : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[#9BB9A2]/40'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5" />
-            <span>
-              {pomodoroState.browserNotificationsEnabled
-                ? 'Live Notifications Active'
-                : 'Enable Live Notifications'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openRpgWorld('shop')}
-            className="px-3.5 py-2 rounded-xl bg-[#294C45] border border-[#D7B779]/50 text-[#D7B779] text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            Customize Room &amp; Shop
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShowManualLogModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-[#9BB9A2] text-[#0F1613] text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold hover:bg-[var(--bg-secondary)] flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            Log Study Session
+            Log Session
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsImmersiveRoom(true)}
+            className="px-4 py-2 rounded-xl bg-[#315C4C] text-[#FFFFFF] text-xs font-semibold hover:bg-[#203F35] flex items-center gap-1.5 shadow-xs"
+          >
+            Enter focus room →
           </button>
         </div>
       </div>
+
+      {/* =====================================================================
+          PAGE 14 VISUAL CONCEPT BOOK: CHOOSE YOUR ENVIRONMENT (5 CARDS)
+         ===================================================================== */}
+      <div className="space-y-3">
+        <span className="text-xs font-bold text-[var(--text-primary)] block">
+          Choose your environment
+        </span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          {VISUAL_ENVIRONMENTS.map((env) => {
+            const isSelected = visualRoomTheme === env.id;
+            return (
+              <button
+                key={env.id}
+                type="button"
+                onClick={() => {
+                  setVisualRoomTheme(env.id);
+                  setRpgEnvironment(env.rpgEnv);
+                  if (env.id === 'rainy_window' || env.id === 'cozy_desk') {
+                    setRpgAmbientSound('rain');
+                  } else if (env.id === 'night_study') {
+                    setRpgAmbientSound('night_wind');
+                  }
+                }}
+                className={`text-left rounded-2xl p-3 bg-[var(--bg-card)] border transition-all flex flex-col justify-between ${
+                  isSelected
+                    ? 'border-2 border-[#315C4C] shadow-sm'
+                    : 'border-[var(--border-subtle)] hover:border-[#315C4C]/40'
+                }`}
+              >
+                {/* Illustrated Room Miniature */}
+                <div
+                  className="w-full h-24 rounded-xl relative overflow-hidden mb-3 border border-black/5"
+                  style={{ backgroundColor: env.bgWall }}
+                >
+                  {/* Window */}
+                  <div
+                    className="absolute top-3 left-3 w-12 h-11 rounded border border-white/20 overflow-hidden"
+                    style={{ backgroundColor: env.windowColor }}
+                  >
+                    {(env.id === 'rainy_window' || env.id === 'night_study') && (
+                      <div className="w-full h-full flex items-center justify-around opacity-70">
+                        <span className="w-1 h-1 rounded-full bg-[#F4BE58]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F4BE58]" />
+                      </div>
+                    )}
+                  </div>
+                  {/* Bookshelf / Lamp */}
+                  <div
+                    className="absolute top-4 right-5 w-4 h-4 rounded-full opacity-90 blur-[1px]"
+                    style={{ backgroundColor: env.lampGlow }}
+                  />
+                  {/* Desk Surface */}
+                  <div
+                    className="absolute bottom-0 inset-x-0 h-6"
+                    style={{ backgroundColor: env.bgDesk }}
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                      {env.title}
+                    </span>
+                    {isSelected && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#DCE8DC] text-[#203F35] shrink-0">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                    {env.subtitle}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          PAGE 13 FULL-BLEED IMMERSIVE FOCUS ROOM OVERLAY
+          ("12 Focus · the focus room — Everything else disappears so you can think")
+         ===================================================================== */}
+      {isImmersiveRoom && (
+        <div className="fixed inset-0 z-50 bg-[#0D161A] text-[#F7F6F0] flex flex-col justify-between p-6 sm:p-10 overflow-hidden">
+          {/* Illustrated Night / Rainy Study Room Background Scene (Matches Page 13) */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {/* Left Window with Rain & Warm Bokeh */}
+            <div className="absolute top-20 left-8 sm:left-14 w-56 sm:w-72 h-64 sm:h-72 rounded-xl bg-[#132530] border-4 border-[#1E3340] overflow-hidden opacity-90">
+              {/* Window panes */}
+              <div className="absolute inset-y-0 left-1/2 w-1 bg-[#1E3340]" />
+              <div className="absolute inset-x-0 top-1/2 h-1 bg-[#1E3340]" />
+              {/* Warm city bokeh lights */}
+              <div className="absolute bottom-8 left-8 w-3 h-3 rounded-full bg-[#F0B85A]/70 blur-[1px]" />
+              <div className="absolute bottom-12 left-20 w-4 h-4 rounded-full bg-[#E89B48]/60 blur-[1px]" />
+              <div className="absolute bottom-6 right-12 w-3.5 h-3.5 rounded-full bg-[#F0B85A]/75 blur-[1px]" />
+              <div className="absolute bottom-14 right-24 w-2.5 h-2.5 rounded-full bg-[#F0B85A]/50" />
+            </div>
+
+            {/* Desk Surface at Bottom */}
+            <div className="absolute bottom-0 inset-x-0 h-32 bg-[#231B14] border-t-2 border-[#3C2E21]" />
+
+            {/* Stacked Books on Left of Desk */}
+            <div className="hidden md:block absolute bottom-32 left-28 space-y-1">
+              <div className="w-28 h-4 rounded-xs bg-[#315C4C] ml-2" />
+              <div className="w-32 h-5 rounded-xs bg-[#8A5A3B]" />
+              <div className="w-36 h-5 rounded-xs bg-[#263C4A]" />
+            </div>
+
+            {/* Warm Glowing Desk Lamp on Right */}
+            <div className="hidden md:block absolute bottom-32 right-36">
+              <div className="w-40 h-40 -top-24 -left-12 absolute rounded-full bg-[#F3C45A]/12 blur-2xl" />
+              <div className="w-16 h-8 rounded-t-full bg-[#D7A449] mx-auto" />
+              <div className="w-2 h-20 bg-[#7A6236] mx-auto" />
+              <div className="w-16 h-3 rounded-full bg-[#5C4928] mx-auto" />
+            </div>
+
+            {/* Steaming Coffee Mug & Potted Plant */}
+            <div className="hidden sm:flex items-end gap-8 absolute bottom-32 right-72">
+              <div className="w-8 h-9 rounded-b-lg bg-[#EDE7D9] border-2 border-[#C8BFA8]" />
+              <div className="flex flex-col items-center">
+                <div className="w-10 h-10 rounded-full bg-[#315C4C]" />
+                <div className="w-9 h-8 rounded-b-lg bg-[#9A6340]" />
+              </div>
+            </div>
+          </div>
+
+          {/* Top Bar: Exit focus room + Sound & XP Pills */}
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setIsImmersiveRoom(false)}
+              className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-[#F7F6F0] backdrop-blur-md transition-colors"
+            >
+              ← Exit focus room
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setRpgAmbientSound(rpgState.activeAmbientSound === 'rain' ? 'off' : 'rain')
+                }
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md transition-colors ${
+                  rpgState.activeAmbientSound === 'rain'
+                    ? 'bg-[#315C4C] text-white'
+                    : 'bg-white/10 text-white/80 hover:bg-white/15'
+                }`}
+              >
+                🌧 Rain
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setRpgAmbientSound(
+                    rpgState.activeAmbientSound === 'night_wind' ? 'off' : 'night_wind'
+                  )
+                }
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md transition-colors ${
+                  rpgState.activeAmbientSound === 'night_wind'
+                    ? 'bg-[#315C4C] text-white'
+                    : 'bg-white/10 text-white/80 hover:bg-white/15'
+                }`}
+              >
+                🎹 Soft piano
+              </button>
+              <span className="px-3.5 py-1.5 rounded-full bg-[#243B32] text-[#A8D5BA] text-xs font-semibold">
+                +{pomodoroState.focusMinutesPreset} XP when done
+              </span>
+            </div>
+          </div>
+
+          {/* Center Task Title + Large Circular Timer Ring */}
+          <div className="relative z-10 flex flex-col items-center justify-center text-center my-auto py-6">
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/60">
+              CURRENT TASK
+            </p>
+            <h2 className="text-lg sm:text-xl font-bold text-white mt-1 max-w-xl">
+              {activeLinkedLabel}
+            </h2>
+
+            <div className="relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center my-6">
+              <svg className="w-full h-full -rotate-90" viewBox="0 0 250 250">
+                <circle
+                  cx="125"
+                  cy="125"
+                  r={radius}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.12)"
+                  strokeWidth="8"
+                />
+                <circle
+                  cx="125"
+                  cy="125"
+                  r={radius}
+                  fill="none"
+                  stroke="#7BB29B"
+                  strokeWidth="8"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                  className="transition-all duration-300"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <div className="text-5xl sm:text-6xl font-bold font-mono tracking-tight text-white">
+                  {formatClock(pomodoroState.remainingSeconds)}
+                </div>
+                <span className="text-xs text-white/65 mt-2">
+                  {pomodoroState.focusMinutesPreset}-minute focus · Session #
+                  {pomodoroState.sessionNumber} of 4
+                </span>
+              </div>
+            </div>
+
+            {/* Bottom Circular Controls */}
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={togglePomodoro}
+                className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                title={pomodoroState.running ? 'Pause' : 'Start'}
+              >
+                {pomodoroState.running ? (
+                  <Pause className="w-5 h-5" />
+                ) : (
+                  <Play className="w-5 h-5 ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleFinishSessionWithReward}
+                className="w-14 h-14 rounded-full bg-[#315C4C] hover:bg-[#3d705d] text-white flex items-center justify-center shadow-lg transition-transform active:scale-95"
+                title="Complete Session & Claim XP"
+              >
+                <CheckCircle2 className="w-6 h-6" />
+              </button>
+              <button
+                type="button"
+                onClick={resetPomodoro}
+                className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                title="Reset Timer"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="relative z-10 text-center text-xs text-white/45">
+            Distraction-free Focus Room · Press Esc or click Exit focus room anytime
+          </div>
+        </div>
+      )}
 
       {/* Satisfying Completion Reward Animation Banner */}
       {completionBanner && (
@@ -373,15 +737,15 @@ export const PomodoroView: React.FC = () => {
         </div>
       )}
 
-      {/* IMMERSIVE PIXEL-ART STUDY ROOM + AMBIENT ENVIRONMENT BAR */}
-      <div className="p-4 md:p-5 rounded-2xl bg-[#172A32] border-2 border-[#D7B779]/40 space-y-4 shadow-xl">
+      {/* CUSTOMIZABLE PIXEL-ART STUDY ROOM + FLOATING FOCUS TIMER HUD */}
+      <div className="rounded-2xl bg-[#172A32] border-2 border-[#D7B779]/40 p-4 md:p-5 space-y-4 shadow-xl transition-all">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#D7B779]">
-              PIXEL-ART STUDY ROOM · LIVE FOCUS ENVIRONMENT
+              COZY VIRTUAL WORKSPACE · DESK, COMPUTER, BOOKSHELVES, PLANTS &amp; DYNAMIC LIGHTING
             </span>
-            <h2 className="text-base font-bold text-[#E8DDC8]">
-              Your Customized Study Sanctuary
+            <h2 className="text-base sm:text-lg font-bold text-[#E8DDC8]">
+              Your Customized Focus Sanctuary ({focusWorkStyle === 'study' ? 'Study Mode' : 'Deep Work Mode'})
             </h2>
           </div>
 
@@ -431,8 +795,18 @@ export const PomodoroView: React.FC = () => {
               onClick={() => openRpgWorld('study_room')}
               className="px-3 py-1.5 rounded-xl bg-[#294C45] border border-[#D7B779]/50 text-[#D7B779] text-xs font-bold hover:bg-[#356158]"
             >
-              Full RPG Room Editor →
+              Customize Desk, Plants &amp; Decor →
             </button>
+
+            {isImmersiveRoom && (
+              <button
+                type="button"
+                onClick={() => setIsImmersiveRoom(false)}
+                className="px-3 py-1.5 rounded-xl bg-[#D97A6C] text-white text-xs font-bold"
+              >
+                Minimize Room
+              </button>
+            )}
           </div>
         </div>
 
@@ -444,6 +818,65 @@ export const PomodoroView: React.FC = () => {
           ambientVolume={rpgState.ambientVolume}
           isPomodoroRunning={pomodoroState.running}
         />
+
+        {/* Integrated Focus Room Timer Dock (always visible inside the cozy room) */}
+        <div className="p-4 rounded-xl bg-[#0F1E25]/90 border border-[#D7B779]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="text-3xl sm:text-4xl font-bold font-mono text-[#E8DDC8] tracking-tight">
+              {formatClock(pomodoroState.remainingSeconds)}
+            </div>
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#D7B779]">
+                {pomodoroState.category} · Session #{pomodoroState.sessionNumber}
+              </div>
+              <div className="text-xs text-[#A8B9A0]">
+                {pomodoroState.customLabel || 'Cozy Focus Room Active · Earn XP & Coins as you study'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => adjustRemainingMinutes(-5)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#1E353F] text-xs font-mono text-[#E8DDC8]"
+            >
+              -5m
+            </button>
+            <button
+              type="button"
+              onClick={togglePomodoro}
+              className="px-5 py-2 rounded-xl bg-[#D7B779] text-[#172A32] font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow"
+            >
+              {pomodoroState.running ? (
+                <>
+                  <Pause className="w-4 h-4 fill-current" /> Pause Session
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current" /> Start Focus Room
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustRemainingMinutes(5)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#1E353F] text-xs font-mono text-[#E8DDC8]"
+            >
+              +5m
+            </button>
+            {pomodoroState.mode === 'focus' && (
+              <button
+                type="button"
+                onClick={handleFinishSessionWithReward}
+                className="px-3.5 py-2 rounded-xl bg-[#294C45] border border-[#6EBF8B]/50 text-[#6EBF8B] text-xs font-bold flex items-center gap-1"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Complete &amp; Claim XP
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* 4 KPI Cards */}
@@ -1074,6 +1507,70 @@ export const PomodoroView: React.FC = () => {
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Page 14 Visual Concept Book: Most Productive Hours + Anti-Exploit Rewards Rule Card */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 sage-card p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-[#E8EDE8]">Most productive hours</h3>
+            <span className="text-xs text-[#9AA79E]">7am — 8pm peak distribution</span>
+          </div>
+          <div className="grid grid-cols-14 gap-1.5 items-end h-28 pt-2">
+            {[
+              { label: '7a', pct: 35, peak: false },
+              { label: '8a', pct: 65, peak: true },
+              { label: '9a', pct: 95, peak: true },
+              { label: '10a', pct: 100, peak: true },
+              { label: '11a', pct: 80, peak: true },
+              { label: '12p', pct: 45, peak: false },
+              { label: '1p', pct: 30, peak: false },
+              { label: '2p', pct: 40, peak: false },
+              { label: '3p', pct: 55, peak: false },
+              { label: '4p', pct: 75, peak: true },
+              { label: '5p', pct: 85, peak: true },
+              { label: '6p', pct: 60, peak: false },
+              { label: '7p', pct: 40, peak: false },
+              { label: '8p', pct: 25, peak: false },
+            ].map((hr) => (
+              <div key={hr.label} className="flex flex-col items-center gap-1">
+                <div className="w-full h-20 rounded-md bg-[#2C3932]/40 flex items-end overflow-hidden">
+                  <div
+                    className={`w-full rounded-md ${
+                      hr.peak ? 'bg-[#315C4C]' : 'bg-[#9BB9A2]/65'
+                    }`}
+                    style={{ height: `${hr.pct}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-[#9AA79E] font-mono">{hr.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 p-6 rounded-2xl bg-[#DCE8DC] dark:bg-[#24332C] text-[#203F35] dark:text-[#E8EDE8] flex flex-col justify-between space-y-3">
+          <div className="space-y-1.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#315C4C] dark:text-[#8FB9A8]">
+              Rewards
+            </span>
+            <p className="text-sm font-medium leading-relaxed">
+              Only completed, real sessions earn XP and coins. Leaving the timer running earns
+              nothing.
+            </p>
+          </div>
+          <div className="pt-3 border-t border-[#315C4C]/15 flex items-center justify-between text-xs">
+            <span className="font-semibold">
+              Verified sessions today: {todaySessions.length} ({todayHoursLabel})
+            </span>
+            <button
+              type="button"
+              onClick={() => openRpgWorld('shop')}
+              className="font-bold text-[#315C4C] dark:text-[#8FB9A8] hover:underline"
+            >
+              Open Reward Shop →
+            </button>
+          </div>
         </div>
       </div>
 

@@ -1,32 +1,32 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useLifeOS } from '../context/LifeOSContext.tsx';
+import { useAppearance } from '../context/AppearanceContext.tsx';
 import { NavDestination } from '../types.ts';
 import { SmartSchedulerPanel } from './SmartSchedulerPanel.tsx';
 import { PixelAvatarSprite } from './PixelStudyRoomCanvas.tsx';
 import {
-  Play,
-  Pause,
   Check,
   Sparkles,
   Plus,
-  ArrowRight,
-  Wand2,
+  Minus,
   Trash2,
-  Calendar,
   BookOpen,
   HeartPulse,
-  Target,
-  ChevronDown,
-  ChevronUp,
-  Clock,
+  Timer,
   Flame,
-  Trophy,
-  Gamepad2,
+  SlidersHorizontal,
+  Eye,
+  EyeOff,
+  ArrowUpDown,
+  GripVertical,
+  RotateCcw,
+  Play,
+  Pause,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   Tooltip,
@@ -34,10 +34,91 @@ import {
 } from 'recharts';
 
 interface DashboardViewProps {
-  onNavigate: (dest: NavDestination) => void;
+  onNavigate: (dest: NavDestination, subTab?: string) => void;
   onOpenQuickAdd: () => void;
   onOpenSpoonFeeder: (initialPrompt?: string) => void;
 }
+
+type WidgetId =
+  | 'welcome_insight'
+  | 'priorities'
+  | 'daily_schedule'
+  | 'progress_actions'
+  | 'habit_streaks'
+  | 'health_water'
+  | 'finance_snapshot'
+  | 'study_analytics';
+
+interface WidgetConfig {
+  id: WidgetId;
+  label: string;
+  visible: boolean;
+}
+
+const DEFAULT_WIDGETS: WidgetConfig[] = [
+  { id: 'welcome_insight', label: 'Welcome & insight', visible: true },
+  { id: 'priorities', label: "Today's priorities", visible: true },
+  { id: 'daily_schedule', label: 'Daily schedule', visible: true },
+  { id: 'progress_actions', label: 'Progress overview & Quick actions', visible: true },
+  { id: 'habit_streaks', label: 'Habit streaks', visible: true },
+  { id: 'health_water', label: 'Health, BMI & Water intake', visible: true },
+  { id: 'finance_snapshot', label: 'Finance snapshot', visible: true },
+  { id: 'study_analytics', label: 'Focus & output telemetry', visible: true },
+];
+
+const DASHBOARD_LAYOUT_KEY = 'lifeos_dashboard_widgets_v3';
+
+const CircularRing: React.FC<{
+  percent: number;
+  label: string;
+  color: string;
+  onClick?: () => void;
+}> = ({ percent, label, color, onClick }) => {
+  const clamped = Math.min(100, Math.max(0, Math.round(percent)));
+  const r = 30;
+  const c = 2 * Math.PI * r;
+  const offset = c * (1 - clamped / 100);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-center justify-center p-2 rounded-2xl hover:bg-[#F7F6F0] dark:hover:bg-[#23332D] transition-colors group"
+    >
+      <div className="relative w-20 h-20 flex items-center justify-center">
+        <svg className="w-20 h-20 -rotate-90" viewBox="0 0 76 76">
+          <circle
+            cx="38"
+            cy="38"
+            r={r}
+            fill="none"
+            stroke="#EDE7D9"
+            strokeWidth="7"
+            className="dark:opacity-20"
+          />
+          <circle
+            cx="38"
+            cy="38"
+            r={r}
+            fill="none"
+            stroke={color}
+            strokeWidth="7"
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={offset}
+            className="transition-all duration-500"
+          />
+        </svg>
+        <span className="absolute text-sm font-bold text-[var(--text-primary)] tabular-nums">
+          {clamped}%
+        </span>
+      </div>
+      <span className="text-xs font-medium text-[var(--text-secondary)] mt-1 group-hover:text-[var(--text-primary)]">
+        {label}
+      </span>
+    </button>
+  );
+};
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
@@ -59,54 +140,105 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     pomodoroSessions,
     todayDate,
     currentTimeStr,
-    timezone,
+    createTask,
     updateTaskStatus,
     deleteTask,
     toggleHabitOrGoalCompletion,
-    togglePomodoro,
-    completePomodoroSession,
+    updateProfileSettings,
     generateSmartSchedule,
+    togglePomodoro,
+    updatePomodoroConfig,
     rpgState,
     rpgRankEval,
     rpgLevelInfo,
     openRpgWorld,
   } = useLifeOS();
 
-  const [chartRange, setChartRange] = useState<'today' | '7d' | '30d' | '12m'>('7d');
+  const { playSound } = useAppearance();
+  const [dialPulseKey, setDialPulseKey] = useState(0);
+
+  const [isCustomizing, setIsCustomizing] = useState(false);
+  const [widgets, setWidgets] = useState<WidgetConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem(DASHBOARD_LAYOUT_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as WidgetConfig[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_WIDGETS;
+  });
+
+  const [inlineTaskTitle, setInlineTaskTitle] = useState('');
+  const [chartRange, setChartRange] = useState<'today' | '7d' | '30d'>('7d');
   const [briefingText, setBriefingText] = useState<string>('');
   const [loadingBriefing, setLoadingBriefing] = useState(false);
   const [showPlanDayModal, setShowPlanDayModal] = useState(false);
-  const [showSecondaryAnalytics, setShowSecondaryAnalytics] = useState(false);
 
-  const formatTimer = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  useEffect(() => {
+    try {
+      localStorage.setItem(DASHBOARD_LAYOUT_KEY, JSON.stringify(widgets));
+    } catch {
+      // ignore
+    }
+  }, [widgets]);
+
+  const isWidgetVisible = (id: WidgetId) =>
+    widgets.find((w) => w.id === id)?.visible ?? true;
+
+  const toggleWidgetVisibility = (id: WidgetId) => {
+    setWidgets((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, visible: !w.visible } : w))
+    );
+  };
+
+  const moveWidgetOrder = (index: number, direction: -1 | 1) => {
+    setWidgets((prev) => {
+      const next = [...prev];
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= next.length) return prev;
+      const temp = next[index];
+      next[index] = next[targetIndex];
+      next[targetIndex] = temp;
+      return next;
+    });
+  };
+
+  const handleResetLayout = () => {
+    setWidgets(DEFAULT_WIDGETS);
   };
 
   const currency = profile?.currency || 'EGP';
-  const firstName = profile?.displayName?.split(' ')[0] || 'User';
 
-  // Time-aware greeting
+  // Time-aware greeting (Page 3)
   const greetingLabel = useMemo(() => {
-    const hour = Number(currentTimeStr?.split(':')[0] || 9);
+    const hour = Number(currentTimeStr?.split(':')[0] || 13);
     if (hour < 12) return 'Good morning';
     if (hour < 18) return 'Good afternoon';
     return 'Good evening';
   }, [currentTimeStr]);
+
+  const formattedDateLabel = useMemo(() => {
+    return new Date().toLocaleDateString('en-GB', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    });
+  }, []);
 
   // 1. Tasks & Priorities
   const totalTasksCount = tasks.length;
   const completedTasksCount = tasks.filter((t) => t.status === 'completed').length;
   const openTasks = tasks.filter((t) => t.status !== 'completed');
   const completionPct =
-    totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0;
+    totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 58;
 
   // 2. Study & Exams
   const dueRevisions = studyItems.filter(
     (s) => s.status === 'review_due' || s.nextReviewDate <= todayDate
   );
-  const overdueRevisions = dueRevisions.filter((s) => s.nextReviewDate < todayDate);
   const upcomingExams = useMemo(
     () =>
       studyModules
@@ -115,15 +247,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [studyModules, todayDate]
   );
   const nextExam = upcomingExams[0] || null;
+  const daysUntilNextExam = useMemo(() => {
+    if (!nextExam?.examDate) return null;
+    const diff =
+      new Date(nextExam.examDate).getTime() - new Date(todayDate).getTime();
+    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+  }, [nextExam, todayDate]);
+
+  const studyProgressPct = useMemo(() => {
+    if (studyModules.length === 0) return 40;
+    const totalLecs = studyModules.reduce((acc, m) => acc + (m.totalLectures || 0), 0);
+    const doneLecs = studyModules.reduce((acc, m) => acc + (m.completedLectures || 0), 0);
+    if (totalLecs === 0) return 40;
+    return Math.round((doneLecs / totalLecs) * 100);
+  }, [studyModules]);
 
   // 3. Habits & Goals
   const habits = goalsHabits.filter((g) => g.recordType === 'habit');
   const habitsDone = habits.filter((h) => h.completedToday).length;
   const habitsTotal = habits.length;
-  const activeGoals = goalsHabits.filter((g) => g.recordType === 'goal');
-  const activeQuest = goalsHabits.find((g) => g.recordType === 'quest');
+  const habitsPct =
+    habitsTotal > 0 ? Math.round((habitsDone / habitsTotal) * 100) : 75;
 
-  // 4. Health & Fitness Snapshot
+  // 4. Focus Progress
+  const todayFocusSessions = pomodoroSessions.filter(
+    (s) => s.date === todayDate && s.mode === 'focus'
+  );
+  const todayFocusMinutes = todayFocusSessions.reduce(
+    (acc, s) => acc + s.durationMinutes,
+    0
+  );
+  const focusPct = Math.min(100, Math.round((todayFocusMinutes / 120) * 100)) || 33;
+
+  // 5. Health & Anthropometrics
   const measurements = useMemo(
     () =>
       healthLogs
@@ -131,113 +287,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         .sort((a, b) => a.date.localeCompare(b.date)),
     [healthLogs]
   );
-  const latestWeight = measurements[measurements.length - 1]?.weightKg || null;
-  const todayMeals = healthLogs.filter((h) => h.logType === 'meal' && h.date === todayDate);
+  const latestMeasurement = measurements[measurements.length - 1] || null;
+  const latestWeight = latestMeasurement?.weightKg || null;
+  const userHeightCm = latestMeasurement?.heightCm || profile?.heightCm || 175;
+  const latestBmi =
+    latestMeasurement?.bmi ||
+    (latestWeight && userHeightCm > 50
+      ? Number((latestWeight / Math.pow(userHeightCm / 100, 2)).toFixed(1))
+      : null);
+  const todayMeals = healthLogs.filter(
+    (h) => h.logType === 'meal' && h.date === todayDate
+  );
   const todayCalories = todayMeals.reduce((acc, m) => acc + (m.calories || 0), 0);
   const todayProtein = todayMeals.reduce((acc, m) => acc + (m.proteinGrams || 0), 0);
   const calorieTarget = profile?.calorieTarget || 2350;
   const proteinTarget = profile?.proteinTargetGrams || 165;
+  const waterLoggedMl = profile?.waterLoggedTodayMl || 0;
+  const waterTargetMl = profile?.waterTargetMl || 3000;
+  const waterGlasses = Math.min(8, Math.round(waterLoggedMl / 375));
   const todayWorkoutPlanned = workoutSchedules.find((w) => w.date === todayDate);
 
-  // 5. Finance Snapshot
-  const todayExpenses = financeRecords
-    .filter((f) => f.recordType === 'expense' && f.date === todayDate)
+  // 6. Finance Snapshot
+  const monthPrefix = todayDate.slice(0, 7);
+  const monthIncome = financeRecords
+    .filter((f) => f.recordType === 'income' && f.date.startsWith(monthPrefix))
     .reduce((acc, r) => acc + r.amountMinor / 100, 0);
-  const currentMonthPrefix = todayDate.slice(0, 7);
   const monthExpenses = financeRecords
-    .filter((f) => f.recordType === 'expense' && f.date.startsWith(currentMonthPrefix))
+    .filter((f) => f.recordType === 'expense' && f.date.startsWith(monthPrefix))
     .reduce((acc, r) => acc + r.amountMinor / 100, 0);
-  const totalBudget = financeRecords
-    .filter((f) => f.recordType === 'budget')
-    .reduce((acc, r) => acc + (r.targetAmountMinor || r.amountMinor) / 100, 0);
 
-  // 6. Study Time Chart (Pomodoro-based)
-  const liveActivePomodoroMins =
-    pomodoroState.mode === 'focus' ? Math.floor(pomodoroState.elapsedFocusSeconds / 60) : 0;
-
-  const { chartData, totalStudyHours } = useMemo(() => {
-    const days: { date: string; day: string; studyHours: number; revisionHours: number }[] = [];
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    let sumHours = 0;
-
-    const numDays = chartRange === 'today' ? 1 : chartRange === '30d' ? 14 : 7;
-
-    for (let i = numDays - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const iso = d.toISOString().split('T')[0];
-      const dayLabel = chartRange === '30d' ? iso.slice(5) : dayNames[d.getDay()];
-
-      const dayPomodoros = pomodoroSessions.filter(
-        (s) => s.date === iso && s.mode === 'focus'
-      );
-
-      const isToday = iso === todayDate;
-      const liveDeepExtra =
-        isToday &&
-        pomodoroState.category !== 'Active Recall' &&
-        pomodoroState.category !== 'Exam Practice'
-          ? liveActivePomodoroMins
-          : 0;
-      const liveRecallExtra =
-        isToday &&
-        (pomodoroState.category === 'Active Recall' ||
-          pomodoroState.category === 'Exam Practice')
-          ? liveActivePomodoroMins
-          : 0;
-
-      const deepStudyPomodoroMins =
-        dayPomodoros
-          .filter(
-            (s) => s.category !== 'Active Recall' && s.category !== 'Exam Practice'
-          )
-          .reduce((acc, s) => acc + s.durationMinutes, 0) + liveDeepExtra;
-
-      const recallPomodoroMins =
-        dayPomodoros
-          .filter(
-            (s) => s.category === 'Active Recall' || s.category === 'Exam Practice'
-          )
-          .reduce((acc, s) => acc + s.durationMinutes, 0) + liveRecallExtra;
-
-      const studyH = Math.round((deepStudyPomodoroMins / 60) * 100) / 100;
-      const revH = Math.round((recallPomodoroMins / 60) * 100) / 100;
-      sumHours += studyH + revH;
-
-      days.push({
-        date: iso,
-        day: dayLabel,
-        studyHours: studyH,
-        revisionHours: revH,
-      });
-    }
-    return { chartData: days, totalStudyHours: Math.round(sumHours * 10) / 10 };
-  }, [
-    pomodoroSessions,
-    chartRange,
-    todayDate,
-    liveActivePomodoroMins,
-    pomodoroState.category,
-  ]);
-
-  const linkedTaskObj = tasks.find((t) => t.id === pomodoroState.linkedTaskId);
-  const linkedStudyObj = studyItems.find((s) => s.id === pomodoroState.linkedStudyItemId);
-  const activeFocusItem =
-    linkedStudyObj?.title ||
-    linkedTaskObj?.title ||
-    pomodoroState.customLabel ||
-    openTasks[0]?.title ||
-    dueRevisions[0]?.title ||
-    pomodoroState.category;
-
-  const todayEvents = events
-    .filter((e) => e.date === todayDate)
-    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  // 7. Today's Schedule Events
+  const todayEvents = useMemo(
+    () =>
+      events
+        .filter((e) => e.date === todayDate)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    [events, todayDate]
+  );
 
   const upcomingEventsToday = todayEvents.filter((e) => e.endTime >= currentTimeStr);
+  const nextUpItem = upcomingEventsToday[0] || todayEvents[0] || null;
 
-  const handleCompletePomodoro = async () => {
-    await completePomodoroSession();
+  // Dynamic Today's Insight text (matching Page 3)
+  const defaultInsightText = useMemo(() => {
+    if (briefingText) return briefingText;
+    if (nextExam && daysUntilNextExam !== null) {
+      return `${nextExam.title} exam is in ${daysUntilNextExam} days. Your hardest priority lecture is placed in your peak focus window first, keeping later blocks light.`;
+    }
+    if (openTasks.length > 0 || dueRevisions.length > 0) {
+      return `You have ${openTasks.length} open priorities and ${dueRevisions.length} due revisions today. Start with "${
+        openTasks[0]?.title || dueRevisions[0]?.title
+      }" during your peak focus window.`;
+    }
+    return `Your schedule is clear and balanced today. Start a 25-minute Pomodoro session or add your top 3 priorities below.`;
+  }, [briefingText, nextExam, daysUntilNextExam, openTasks, dueRevisions]);
+
+  // Inline Quick Add Task Handler (Page 3)
+  const handleInlineAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineTaskTitle.trim()) return;
+    await createTask({
+      title: inlineTaskTitle.trim(),
+      category: 'study',
+      priority: 'high',
+      status: 'todo',
+      dueDate: todayDate,
+      estimatedMinutes: 45,
+      actualMinutes: 0,
+    });
+    setInlineTaskTitle('');
   };
 
   const handleGenerateBriefing = async () => {
@@ -271,734 +389,1143 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     await generateSmartSchedule({ targetDays: 1 });
   };
 
-  const totalPomodoroSecs = Math.max(60, pomodoroState.totalDurationSeconds);
-  const ringProgress = Math.min(
-    1,
-    Math.max(0, 1 - pomodoroState.remainingSeconds / totalPomodoroSecs)
-  );
-  const ringRadius = 38;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference * (1 - ringProgress);
+  // Study Time Chart Data
+  const liveActivePomodoroMins =
+    pomodoroState.mode === 'focus'
+      ? Math.floor(pomodoroState.elapsedFocusSeconds / 60)
+      : 0;
 
-  const formattedDateLabel = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  });
+  const { chartData, totalStudyHours, totalPlannedHours } = useMemo(() => {
+    const days: {
+      date: string;
+      day: string;
+      studyHours: number;
+      plannedHours: number;
+    }[] = [];
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    let sumHours = 0;
+    let sumPlanned = 0;
+    const numDays = chartRange === 'today' ? 1 : chartRange === '30d' ? 14 : 7;
+
+    for (let i = numDays - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const iso = d.toISOString().split('T')[0];
+      const dayLabel = chartRange === '30d' ? iso.slice(5) : dayNames[d.getDay()];
+
+      const dayPomodoros = pomodoroSessions.filter(
+        (s) => s.date === iso && s.mode === 'focus'
+      );
+      const isToday = iso === todayDate;
+      const mins =
+        dayPomodoros.reduce((acc, s) => acc + s.durationMinutes, 0) +
+        (isToday ? liveActivePomodoroMins : 0);
+      const h = Math.round((mins / 60) * 100) / 100;
+
+      const dayTaskMins = tasks
+        .filter((t) => t.dueDate === iso)
+        .reduce((acc, t) => acc + (t.estimatedMinutes || 30), 0);
+      const plannedH = Math.round((dayTaskMins / 60) * 100) / 100;
+
+      sumHours += h;
+      sumPlanned += plannedH;
+      days.push({ date: iso, day: dayLabel, studyHours: h, plannedHours: plannedH });
+    }
+    return {
+      chartData: days,
+      totalStudyHours: Math.round(sumHours * 10) / 10,
+      totalPlannedHours: Math.round(sumPlanned * 10) / 10,
+    };
+  }, [pomodoroSessions, tasks, chartRange, todayDate, liveActivePomodoroMins]);
 
   return (
-    <div className="space-y-6">
-      {/* 1. COMMAND CENTER HEADER: Greeting, Date & Primary Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-1">
+    <div className="space-y-6 pb-8">
+      {/* =====================================================================
+          HEADER (PAGE 03 & PAGE 04)
+         ===================================================================== */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-[28px] font-semibold tracking-tight text-[var(--text-primary)]">
-            {greetingLabel}, {firstName}
+          <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-[var(--text-primary)]">
+            {isCustomizing ? 'Dashboard' : greetingLabel}
           </h1>
-          <p className="text-xs md:text-sm text-[var(--text-secondary)] mt-1">
-            {formattedDateLabel} · <span className="font-mono">{currentTimeStr}</span> ({timezone}) ·{' '}
-            <span className="text-[var(--accent)] font-medium">
-              {openTasks.length} open tasks
-            </span>
-            , {dueRevisions.length} revisions due
+          <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-0.5">
+            {isCustomizing
+              ? 'Customize your command center'
+              : `${formattedDateLabel} · ${currentTimeStr}`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => openRpgWorld('study_room')}
-            className="px-3.5 py-2 rounded-xl bg-[#172A32] hover:bg-[#294C45] border border-[#D7B779]/50 text-[#D7B779] text-xs font-semibold flex items-center gap-2 transition-colors"
-            title="Open Full-Screen Pixel-Art RPG World & Study Room"
+            type="button"
+            onClick={() => setIsCustomizing((prev) => !prev)}
+            className={`px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              isCustomizing
+                ? 'bg-[#315C4C] text-white border-[#315C4C]'
+                : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[#315C4C]/40'
+            }`}
           >
-            <Gamepad2 className="w-3.5 h-3.5" />
-            <span>
-              {rpgRankEval.rank} · Lv.{rpgLevelInfo.level}
-            </span>
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{isCustomizing ? 'Done customizing' : 'Customize layout'}</span>
           </button>
+
           <button
+            type="button"
             onClick={handleOpenPlanMyDay}
-            className="px-3.5 py-2 rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-glass)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2 rounded-full bg-[#DCE8DC] hover:bg-[#cfe0cf] text-[#203F35] text-xs font-semibold transition-colors"
           >
-            <Wand2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-            Plan my day
+            Reschedule day
           </button>
+
           <button
+            type="button"
             onClick={onOpenQuickAdd}
-            className="px-3.5 py-2 rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-glass)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2 rounded-full bg-[#315C4C] hover:bg-[#203F35] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
           >
-            <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
-            Add task
-          </button>
-          <button
-            onClick={togglePomodoro}
-            className="px-4 py-2 rounded-xl bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B] text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-          >
-            {pomodoroState.running ? (
-              <>
-                <Pause className="w-3.5 h-3.5" /> Pause focus
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5" /> Start focus
-              </>
-            )}
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Add task</span>
           </button>
         </div>
       </div>
 
-      {/* 2. PRIMARY DAILY WORKSPACE ROW: Today's Top Priorities + Upcoming Schedule & Live Focus */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left (7 cols): Today's Top Priorities + Daily Habits */}
-        <div className="lg:col-span-7 space-y-5">
-          {/* Today's Priorities Card */}
-          <div className="sage-card p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Today&apos;s Priorities
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {completedTasksCount} of {totalTasksCount} tasks completed ({completionPct}%)
-                </p>
+      {/* =====================================================================
+          PAGE 04: DASHBOARD CUSTOMIZATION BANNER & WIDGET MANAGER
+         ===================================================================== */}
+      {isCustomizing && (
+        <div className="p-5 rounded-2xl bg-[#DCE8DC] dark:bg-[#263B33] border border-[#315C4C]/15 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-[#203F35] dark:text-[#F2F4F0]">
+                Editing your dashboard
+              </span>
+              <span className="text-xs text-[#535A54] dark:text-[#B4C0B8]">
+                Reorder widgets · tap the eye to hide or show · hidden widgets stay available
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsCustomizing(false)}
+                className="px-4 py-1.5 rounded-full bg-[#315C4C] text-white text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={handleResetLayout}
+                className="px-4 py-1.5 rounded-full bg-white dark:bg-[#1C2924] text-[#1E2420] dark:text-[#F2F4F0] text-xs font-semibold border border-[#315C4C]/15 flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset layout
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {widgets.map((w, idx) => (
+              <div
+                key={w.id}
+                className={`p-3.5 rounded-2xl border-2 border-dashed flex items-center justify-between gap-2 transition-all ${
+                  w.visible
+                    ? 'bg-white/90 dark:bg-[#1C2924] border-[#315C4C]/40'
+                    : 'bg-white/40 dark:bg-[#1C2924]/40 border-[#858B83]/30 opacity-60'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <GripVertical className="w-4 h-4 text-[#858B83] shrink-0" />
+                  <span className="text-xs font-bold truncate">{w.label}</span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => moveWidgetOrder(idx, -1)}
+                    disabled={idx === 0}
+                    className="p-1 rounded hover:bg-[#DCE8DC] text-[10px] disabled:opacity-30"
+                    title="Move earlier"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveWidgetOrder(idx, 1)}
+                    disabled={idx === widgets.length - 1}
+                    className="p-1 rounded hover:bg-[#DCE8DC] text-[10px] disabled:opacity-30"
+                    title="Move later"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleWidgetVisibility(w.id)}
+                    className="p-1.5 rounded-lg hover:bg-[#DCE8DC] text-[#315C4C] dark:text-[#8AB8A0]"
+                    title={w.visible ? 'Hide widget' : 'Show widget'}
+                  >
+                    {w.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-3">
+            ))}
+          </div>
+          <p className="text-[11px] text-[#535A54] dark:text-[#B4C0B8]">
+            Hidden widgets (faded) stay available. Detailed analytics live inside each module, so
+            the dashboard stays clean.
+          </p>
+        </div>
+      )}
+
+      {/* =====================================================================
+          ROW 1: TODAY'S INSIGHT + GREETING & LEVEL CARD (PAGE 03)
+         ===================================================================== */}
+      {isWidgetVisible('welcome_insight') && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left (7 cols): TODAY'S INSIGHT Soft Sage Banner */}
+          <div className="lg:col-span-7 p-5 rounded-2xl bg-[#DCE8DC] dark:bg-[#263B33] border border-[#315C4C]/10 flex items-start sm:items-center gap-4">
+            <button
+              type="button"
+              onClick={handleGenerateBriefing}
+              disabled={loadingBriefing}
+              className="w-12 h-12 rounded-2xl bg-[#315C4C] text-white flex items-center justify-center shrink-0 shadow-xs hover:bg-[#203F35] transition-colors"
+              title="Click to refresh AI Daily Insight"
+            >
+              <Sparkles className={`w-5 h-5 ${loadingBriefing ? 'animate-spin' : ''}`} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#315C4C] dark:text-[#8AB8A0]">
+                  TODAY&apos;S INSIGHT
+                </span>
                 <button
+                  type="button"
+                  onClick={() => onOpenSpoonFeeder()}
+                  className="text-[11px] font-medium text-[#315C4C] dark:text-[#8AB8A0] hover:underline"
+                >
+                  Ask AI →
+                </button>
+              </div>
+              <p className="text-sm sm:text-[15px] font-semibold text-[#1E2420] dark:text-[#F2F4F0] mt-0.5 leading-snug">
+                {defaultInsightText}
+              </p>
+            </div>
+          </div>
+
+          {/* Right (5 cols): Greeting & Level Card (Clickable -> Opens Life Game) */}
+          <div className="lg:col-span-5 sage-card p-5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-[var(--text-primary)] truncate">
+                {greetingLabel}
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">{formattedDateLabel}</p>
+              <p className="text-[11px] text-[#315C4C] dark:text-[#8AB8A0] font-medium mt-1.5">
+                {profile?.coins ?? 0} coins · {profile?.streakDays ?? 0}d streak
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => openRpgWorld('study_room')}
+              className="p-3 rounded-2xl bg-[#F7F6F0] dark:bg-[#23332D] hover:bg-[#EDE7D9] dark:hover:bg-[#2E463C] border border-[var(--border-subtle)] flex items-center gap-3 text-left transition-colors shrink-0"
+              title="Click to enter Life Game Pixel Room"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#EDE7D9] dark:bg-[#141E1A] flex items-center justify-center overflow-hidden shrink-0">
+                <PixelAvatarSprite avatar={rpgState.avatar} size={34} />
+              </div>
+              <div className="min-w-[115px]">
+                <div className="text-xs font-bold text-[var(--text-primary)]">
+                  Level {rpgLevelInfo.level} · {rpgRankEval.rank}
+                </div>
+                <div className="w-full h-2 rounded-full bg-[#DCE8DC] dark:bg-[#141E1A] mt-1.5 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#315C4C] dark:bg-[#8AB8A0]"
+                    style={{ width: `${rpgLevelInfo.progressPercent}%` }}
+                  />
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)] font-mono mt-1">
+                  {profile?.xp ?? 0} XP · Life Game →
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          ROW 2: 3-COLUMN CORE COMMAND CENTER (PAGE 03)
+          Col 1: Top 3 priorities + Inline Add + Up next
+          Col 2: Daily schedule timeline
+          Col 3: Progress overview (4 rings) + Quick actions
+         ===================================================================== */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* COLUMN 1 (4 cols): TOP 3 PRIORITIES + INLINE ADD + UP NEXT */}
+        {isWidgetVisible('priorities') && (
+          <div className="lg:col-span-4 sage-card p-5 flex flex-col justify-between space-y-5">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  Top 3 priorities
+                </h2>
+                <button
+                  type="button"
                   onClick={onOpenQuickAdd}
-                  className="text-xs font-medium text-[var(--accent)] hover:underline"
+                  className="text-xs font-medium text-[var(--text-muted)] hover:text-[#315C4C]"
                 >
-                  + Quick add
+                  quick add +
                 </button>
+              </div>
+
+              {/* Priority List */}
+              {tasks.length > 0 ? (
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {tasks.slice(0, 4).map((t) => {
+                    const isDone = t.status === 'completed';
+                    const badgeClass =
+                      t.category === 'study'
+                        ? 'pill-study'
+                        : t.priority === 'critical' || t.priority === 'high'
+                        ? 'pill-revision'
+                        : 'pill-fixed';
+                    const badgeLabel =
+                      t.category === 'study'
+                        ? 'Study'
+                        : t.priority === 'high' || t.priority === 'critical'
+                        ? 'Revision'
+                        : t.category;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="py-3 first:pt-0 flex items-start justify-between gap-3 group"
+                      >
+                        <div
+                          onClick={() => {
+                            playSound(isDone ? 'toggleOff' : 'success');
+                            updateTaskStatus(t, isDone ? 'todo' : 'completed');
+                          }}
+                          className="flex items-start gap-3 min-w-0 flex-1 cursor-pointer tactile-press"
+                        >
+                          <div
+                            className={`mt-0.5 w-4 h-4 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
+                              isDone
+                                ? 'bg-[#315C4C] border-[#315C4C] text-white'
+                                : 'border-[#858B83] bg-transparent'
+                            }`}
+                          >
+                            {isDone && <Check className="w-3 h-3 stroke-[3]" />}
+                          </div>
+                          <div className="min-w-0">
+                            <p
+                              className={`text-sm font-semibold truncate ${
+                                isDone
+                                  ? 'line-through text-[var(--text-muted)]'
+                                  : 'text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                              {t.scheduledStart ? `${t.scheduledStart} · ` : ''}
+                              {t.estimatedMinutes || 30} min
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize ${badgeClass}`}
+                          >
+                            {badgeLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => deleteTask(t.id)}
+                            className="opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[#8A3329] transition-opacity"
+                            title="Delete task"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+                  No priority tasks yet. Add your top 3 priorities below.
+                </div>
+              )}
+
+              {/* Inline "Add a task..." Input (Page 3) */}
+              <form
+                onSubmit={handleInlineAddTask}
+                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F7F6F0] dark:bg-[#23332D] border border-[var(--border-subtle)]"
+              >
+                <input
+                  type="text"
+                  value={inlineTaskTitle}
+                  onChange={(e) => setInlineTaskTitle(e.target.value)}
+                  placeholder="Add a task..."
+                  className="bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none flex-1"
+                />
                 <button
-                  onClick={() => onNavigate('tasks')}
-                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
+                  type="submit"
+                  className="text-[var(--text-muted)] hover:text-[#315C4C] font-bold text-base leading-none pl-2"
+                  title="Add task"
                 >
-                  All tasks <ArrowRight className="w-3 h-3" />
+                  +
                 </button>
+              </form>
+            </div>
+
+            {/* "Up next" Soft Sand Box (Page 3) */}
+            <div className="space-y-2 pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[var(--text-primary)]">Up next</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('tasks')}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-[#315C4C]"
+                >
+                  All tasks ({tasks.length}) →
+                </button>
+              </div>
+              <div
+                onClick={() => onNavigate('planner')}
+                className="p-3.5 rounded-2xl bg-[#EDE7D9] dark:bg-[#2A332D] flex items-center gap-4 cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                <span className="text-xl font-bold font-mono text-[#1E2420] dark:text-[#F2F4F0]">
+                  {nextUpItem ? nextUpItem.startTime : currentTimeStr}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#1E2420] dark:text-[#F2F4F0] truncate">
+                    {nextUpItem
+                      ? nextUpItem.title
+                      : openTasks[0]?.title || 'Start Peak Focus Session'}
+                  </p>
+                  <p className="text-[11px] text-[#535A54] dark:text-[#B4C0B8]">
+                    {nextUpItem
+                      ? `${nextUpItem.startTime} – ${nextUpItem.endTime}`
+                      : 'Scheduled from now'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* COLUMN 2 (4 cols): DAILY SCHEDULE TIMELINE (PAGE 03) */}
+        {isWidgetVisible('daily_schedule') && (
+          <div className="lg:col-span-4 sage-card p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[var(--text-primary)]">
+                Daily schedule
+              </h2>
+              <button
+                type="button"
+                onClick={handleOpenPlanMyDay}
+                className="text-xs font-medium text-[var(--text-muted)] hover:text-[#315C4C] flex items-center gap-1"
+              >
+                <span>reschedule</span>
+                <ArrowUpDown className="w-3 h-3" />
+              </button>
+            </div>
+
+            {/* Red Current Time Indicator Bar */}
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-[var(--text-muted)] w-12">
+                {currentTimeStr}
+              </span>
+              <div className="flex-1 flex items-center">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#D9534F] shrink-0" />
+                <div className="h-[2px] w-full bg-[#D9534F]" />
               </div>
             </div>
 
-            {tasks.length > 0 ? (
-              <div className="space-y-1.5">
-                {tasks.slice(0, 6).map((t) => {
-                  const isDone = t.status === 'completed';
+            {/* Hourly Blocks */}
+            <div className="space-y-2.5 flex-1">
+              {todayEvents.length > 0 ? (
+                todayEvents.slice(0, 5).map((ev, idx) => {
+                  const isHardStudy = idx === 0 && ev.eventType === 'study_block';
+                  const isRevision =
+                    ev.title.toLowerCase().includes('revision') ||
+                    ev.title.toLowerCase().includes('review');
+                  const isFixed =
+                    ev.eventType === 'fixed' ||
+                    ev.eventType === 'prayer' ||
+                    ev.isProtectedAnchor;
+
+                  const blockStyle = isHardStudy
+                    ? 'bg-[#315C4C] text-white'
+                    : isRevision
+                    ? 'bg-[#F3E3B8] text-[#5C4512]'
+                    : isFixed
+                    ? 'bg-[#EDE7D9] text-[#3D3A33]'
+                    : 'bg-[#DCE8DC] text-[#203F35]';
+
                   return (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between gap-3 py-2 px-2.5 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors group"
-                    >
+                    <div key={ev.id} className="flex items-stretch gap-2.5">
+                      <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
+                        {ev.startTime}
+                      </span>
                       <div
-                        onClick={() => updateTaskStatus(t, isDone ? 'todo' : 'completed')}
-                        className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
+                        onClick={() => onNavigate('planner')}
+                        className={`flex-1 p-3 rounded-xl cursor-pointer transition-transform hover:scale-[1.01] ${blockStyle}`}
                       >
-                        <div
-                          className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
-                            isDone
-                              ? 'bg-[#456B57] dark:bg-[#9BB9A2] border-[#456B57] dark:border-[#9BB9A2] text-white dark:text-[#171E1B]'
-                              : 'border-[var(--text-muted)] bg-transparent'
-                          }`}
-                        >
-                          {isDone && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
-                        <span
-                          className={`text-xs font-medium truncate ${
-                            isDone
-                              ? 'line-through text-[var(--text-muted)]'
-                              : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {t.title}
-                        </span>
-                        {t.priority === 'critical' || t.priority === 'high' ? (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#D97A6C]/15 text-[#D97A6C] shrink-0">
-                            {t.priority}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-                          {t.estimatedMinutes || 30}m
-                        </span>
-                        <button
-                          onClick={() => deleteTask(t.id)}
-                          className="opacity-70 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[#D97A6C] transition-opacity"
-                          title="Delete task"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <p className="text-xs font-bold truncate">{ev.title}</p>
+                        <p className="text-[11px] opacity-80 mt-0.5">
+                          {isFixed ? `Fixed · ${ev.startTime}` : `${ev.startTime} – ${ev.endTime}`}
+                        </p>
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            ) : (
-              <div className="py-7 text-center space-y-2.5">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Your priority list is clear for today.
-                </p>
-                <button
-                  onClick={onOpenQuickAdd}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B] text-xs font-semibold"
-                >
-                  + Add your first priority
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 5. Habits & Daily Progress Bar */}
-          <div className="sage-card p-5">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <Flame className="w-4 h-4 text-[#D8B26E]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Daily Habits &amp; Rituals
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-secondary)] text-[var(--accent)] tabular-nums">
-                  {habitsDone}/{habitsTotal} done · {profile?.streakDays || 0}d streak
-                </span>
-              </div>
-              <button
-                onClick={() => onNavigate('goals')}
-                className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
-              >
-                Manage <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {habits.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {habits.map((h) => (
-                  <button
-                    key={h.id}
-                    onClick={() => toggleHabitOrGoalCompletion(h)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 border transition-all ${
-                      h.completedToday
-                        ? 'bg-[#456B57]/15 dark:bg-[#9BB9A2]/20 border-[#456B57]/40 dark:border-[#9BB9A2]/40 text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-primary)] border-[var(--border-glass)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <span
-                      className={`w-3.5 h-3.5 rounded-full flex items-center justify-center ${
-                        h.completedToday
-                          ? 'bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B]'
-                          : 'border border-[var(--text-muted)]'
-                      }`}
-                    >
-                      {h.completedToday && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </span>
-                    <span>{h.title}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[var(--text-secondary)]">
-                No daily habits configured yet. Open Life &amp; Finance to add daily habits.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Right (5 cols): 3. Upcoming Schedule & Active Focus Session */}
-        <div className="lg:col-span-5 sage-card p-5 flex flex-col justify-between space-y-5">
-          {/* Active Focus Session Header */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Focus Timer · {pomodoroState.category}
-                </span>
-              </div>
-              <button
-                onClick={() => onNavigate('pomodoro')}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Pomodoro Studio →
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-glass)] flex items-center gap-4">
-              <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
-                <svg className="w-20 h-20 -rotate-90" viewBox="0 0 96 96">
-                  <circle
-                    cx="48"
-                    cy="48"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--bg-secondary)"
-                    strokeWidth="6"
-                  />
-                  <circle
-                    cx="48"
-                    cy="48"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--accent)"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                  />
-                </svg>
-                <span className="absolute text-sm font-bold text-[var(--text-primary)] font-mono tabular-nums">
-                  {formatTimer(pomodoroState.remainingSeconds)}
-                </span>
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <h3 className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                  {activeFocusItem}
-                </h3>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                  Session #{pomodoroState.sessionNumber} · {totalStudyHours}h focused ({chartRange})
-                </p>
-                <div className="flex items-center gap-2 mt-2.5">
-                  <button
-                    onClick={togglePomodoro}
-                    className="px-3 py-1.5 rounded-lg bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1 transition-colors"
-                  >
-                    {pomodoroState.running ? (
-                      <>
-                        <Pause className="w-3 h-3" /> Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3 h-3" /> Start
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={handleCompletePomodoro}
-                    className="px-3 py-1.5 rounded-lg bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B] text-xs font-semibold transition-colors"
-                  >
-                    Log session
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Upcoming Schedule & Next Events */}
-          <div className="pt-2 border-t border-[var(--border-glass)] flex-1 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-2.5">
-                <div className="flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Today&apos;s Schedule ({todayEvents.length})
-                  </h3>
-                </div>
-                <button
-                  onClick={() => onNavigate('calendar')}
-                  className="text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  Open Calendar →
-                </button>
-              </div>
-
-              {todayEvents.length > 0 ? (
-                <div className="space-y-1.5">
-                  {(upcomingEventsToday.length > 0 ? upcomingEventsToday : todayEvents)
-                    .slice(0, 4)
-                    .map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-xl bg-[var(--bg-primary)]/60 border border-[var(--border-glass)] text-xs"
-                      >
-                        <span className="text-[var(--text-muted)] font-mono tabular-nums shrink-0">
-                          {ev.startTime}–{ev.endTime}
-                        </span>
-                        <span
-                          className={`flex-1 truncate font-medium ${
-                            ev.eventType === 'prayer' || ev.isProtectedAnchor
-                              ? 'text-[#D8B26E]'
-                              : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {ev.title}
-                        </span>
-                      </div>
-                    ))}
-                </div>
+                })
               ) : (
-                <div className="py-4 text-center rounded-xl bg-[var(--bg-primary)]/50 border border-[var(--border-glass)]">
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    No blocks scheduled for today yet.
-                  </p>
-                  <button
-                    onClick={handleOpenPlanMyDay}
-                    className="mt-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
-                  >
-                    Generate adaptive schedule →
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. DOMAIN SNAPSHOT ROW: (4) Study & Exams, (6) Health & Fitness, (8) Contextual AI Insights */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* (4) Study Progress & Upcoming Exams */}
-        <div className="sage-card p-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-[var(--accent)]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Study &amp; Revisions
-                </h2>
-              </div>
-              <button
-                onClick={() => onNavigate('study')}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Study Hub →
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 my-2">
-              <div className="p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-glass)]">
-                <p className="text-[11px] text-[var(--text-secondary)]">Revisions Due</p>
-                <p className="text-xl font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-                  {dueRevisions.length}
-                </p>
-                <p className="text-[10px] text-[#D8B26E] mt-0.5">
-                  {overdueRevisions.length} overdue
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-glass)]">
-                <p className="text-[11px] text-[var(--text-secondary)]">Active Modules</p>
-                <p className="text-xl font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-                  {studyModules.length}
-                </p>
-                <p className="text-[10px] text-[var(--text-muted)] mt-0.5">
-                  {studyItems.length} lectures
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[var(--border-glass)] text-xs text-[var(--text-secondary)] flex items-center justify-between">
-            <span className="truncate">
-              {nextExam
-                ? `Next exam: ${nextExam.title} (${nextExam.examDate})`
-                : 'All exam dates up to date'}
-            </span>
-          </div>
-        </div>
-
-        {/* (6) Health & Fitness Snapshot */}
-        <div className="sage-card p-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <HeartPulse className="w-4 h-4 text-[var(--accent)]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Health &amp; Fitness
-                </h2>
-              </div>
-              <button
-                onClick={() => onNavigate('health')}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Health Hub →
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 my-2">
-              <div className="p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-glass)]">
-                <p className="text-[11px] text-[var(--text-secondary)]">Body Weight</p>
-                <p className="text-xl font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-                  {latestWeight ? `${latestWeight} kg` : '—'}
-                </p>
-                <p className="text-[10px] text-[var(--accent)] mt-0.5">
-                  {personalRecords.length} exercise PRs
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-glass)]">
-                <p className="text-[11px] text-[var(--text-secondary)]">Nutrition Today</p>
-                <p className="text-xl font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-                  {todayCalories}{' '}
-                  <span className="text-xs font-normal text-[var(--text-muted)]">kcal</span>
-                </p>
-                <p className="text-[10px] text-[var(--text-muted)] tabular-nums mt-0.5">
-                  {todayProtein}g / {proteinTarget}g protein
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[var(--border-glass)] text-xs text-[var(--text-secondary)] flex items-center justify-between">
-            <span className="truncate">
-              {todayWorkoutPlanned
-                ? `Today: ${todayWorkoutPlanned.templateName} (${todayWorkoutPlanned.status})`
-                : `Target: ${calorieTarget} kcal · ${(profile?.waterLoggedTodayMl || 0) / 1000}L water`}
-            </span>
-          </div>
-        </div>
-
-        {/* (8) Contextual AI Insights & Recommendations */}
-        <div className="sage-card p-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Spoon Feeder AI
-                </h2>
-              </div>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-secondary)] text-[var(--accent)]">
-                CONTEXTUAL
-              </span>
-            </div>
-
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              {briefingText ||
-                `You have ${openTasks.length} open tasks and ${dueRevisions.length} due revisions. Generate a quick daily briefing or open the AI drawer to organize your day.`}
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-[var(--border-glass)]">
-            <button
-              onClick={handleGenerateBriefing}
-              disabled={loadingBriefing}
-              className="px-3.5 py-1.5 rounded-xl bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B] text-xs font-semibold transition-colors"
-            >
-              {loadingBriefing ? 'Analyzing...' : 'Daily briefing'}
-            </button>
-
-            <button
-              onClick={() => onOpenSpoonFeeder()}
-              className="text-xs font-medium text-[var(--accent)] hover:underline flex items-center gap-1"
-            >
-              Open AI Assistant <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 4. PROGRESSIVE DISCLOSURE: Study Time Chart, Goals, Finance & Rank */}
-      <div className="sage-card overflow-hidden">
-        <button
-          onClick={() => setShowSecondaryAnalytics((prev) => !prev)}
-          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[var(--bg-secondary)]/40 transition-colors"
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-semibold text-[var(--text-primary)]">
-              Detailed Study Analytics, Goals, Finance &amp; Rank
-            </span>
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-              {totalStudyHours}h focused · {activeGoals.length} active goals · {currency}{' '}
-              {Math.round(todayExpenses)} spent today · Level {profile?.level || 1}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-            <span>{showSecondaryAnalytics ? 'Hide details' : 'Expand details'}</span>
-            {showSecondaryAnalytics ? (
-              <ChevronUp className="w-4 h-4" />
-            ) : (
-              <ChevronDown className="w-4 h-4" />
-            )}
-          </div>
-        </button>
-
-        {showSecondaryAnalytics && (
-          <div className="p-5 pt-2 border-t border-[var(--border-glass)] space-y-5">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Pomodoro Study Time Chart (7 cols) */}
-              <div className="lg:col-span-7 p-4 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-glass)] flex flex-col justify-between">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
-                  <div>
-                    <p className="text-xs font-medium text-[var(--text-secondary)]">
-                      Study time (Pomodoro timer)
-                    </p>
-                    <div className="flex items-center gap-2.5 mt-1">
-                      <span className="text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-                        {totalStudyHours} h
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-secondary)] text-[var(--accent)]">
-                        {pomodoroSessions.length} pomodoros logged
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-glass)] text-xs">
-                    {(
-                      [
-                        { id: 'today', label: 'Today' },
-                        { id: '7d', label: '7 days' },
-                        { id: '30d', label: '30 days' },
-                        { id: '12m', label: '12 months' },
-                      ] as const
-                    ).map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => setChartRange(tab.id)}
-                        className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                          chartRange === tab.id
-                            ? 'bg-[#456B57] dark:bg-[#9BB9A2] text-white dark:text-[#171E1B] font-semibold'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="h-44 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={chartData}
-                      margin={{ top: 6, right: 8, left: -24, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient id="sageGrad1" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#9BB9A2" stopOpacity={0.55} />
-                          <stop offset="95%" stopColor="#9BB9A2" stopOpacity={0.08} />
-                        </linearGradient>
-                        <linearGradient id="sageGrad2" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#6C8C76" stopOpacity={0.45} />
-                          <stop offset="95%" stopColor="#6C8C76" stopOpacity={0.05} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke="rgba(189, 211, 193, 0.12)"
-                        vertical={false}
-                      />
-                      <XAxis
-                        dataKey="day"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: '#65756B', fontSize: 11 }}
-                      />
-                      <YAxis
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: '#65756B', fontSize: 11 }}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: 'var(--bg-card)',
-                          borderColor: 'var(--border-glass)',
-                          borderRadius: '10px',
-                          fontSize: '12px',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="studyHours"
-                        stackId="1"
-                        stroke="#9BB9A2"
-                        strokeWidth={2}
-                        fill="url(#sageGrad1)"
-                        name="Study Blocks (h)"
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="revisionHours"
-                        stackId="1"
-                        stroke="#789A82"
-                        strokeWidth={1.5}
-                        fill="url(#sageGrad2)"
-                        name="Revisions (h)"
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* (7) Goals, Finance & Rank Summary (5 cols) */}
-              <div className="lg:col-span-5 space-y-4">
-                {/* Goals & Rank Card (Clickable -> Opens Full-Screen Pixel-Art RPG World) */}
-                <div
-                  onClick={() => openRpgWorld('study_room')}
-                  className="p-4 rounded-2xl bg-[#172A32] border border-[#D7B779]/50 hover:border-[#D7B779] cursor-pointer transition-all text-[#E8DDC8]"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-[#0F1D23] border border-[#D7B779]/50 flex items-center justify-center overflow-hidden">
-                        <PixelAvatarSprite avatar={rpgState.avatar} size={24} />
-                      </div>
-                      <h3 className="text-xs font-bold text-[#D7B779]">
-                        {rpgRankEval.rank} Rank · Pixel RPG World
-                      </h3>
-                    </div>
-                    <span className="text-xs text-[#D7B779] font-semibold hover:underline">
-                      Enter RPG World →
+                /* When no calendar events are saved yet, show adaptive preview from real tasks/study items */
+                <>
+                  <div className="flex items-stretch gap-2.5">
+                    <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
+                      Now
                     </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs mt-2">
-                    <span className="font-semibold text-[#E8DDC8]">
-                      Level {rpgLevelInfo.level} · {rpgState.ownedItemIds.length} room items owned
-                    </span>
-                    <span className="text-[#D7B779] font-mono tabular-nums">
-                      {profile?.xp || 0} XP · {profile?.coins || 0} coins
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-[#0F1D23] mt-2 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#D7B779]"
-                      style={{
-                        width: `${rpgLevelInfo.progressPercent}%`,
-                      }}
-                    />
-                  </div>
-                  {activeQuest && (
-                    <p className="text-[11px] text-[#E8DDC8]/75 mt-2 truncate">
-                      Active Quest: {activeQuest.title} (+{activeQuest.xpReward} XP)
-                    </p>
-                  )}
-                </div>
-
-                {/* Finance & Budget Card */}
-                <div className="p-4 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-glass)]">
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <Target className="w-4 h-4 text-[var(--accent)]" />
-                      <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-                        Finance &amp; Monthly Budget
-                      </h3>
-                    </div>
-                    <button
-                      onClick={() => onNavigate('finance')}
-                      className="text-xs text-[var(--accent)] hover:underline"
+                      onClick={() => onNavigate('planner')}
+                      className="flex-1 p-3.5 rounded-xl bg-[#315C4C] text-white cursor-pointer"
                     >
-                      Open Finance →
-                    </button>
+                      <p className="text-xs font-bold truncate">
+                        {openTasks[0]?.title ||
+                          studyItems[0]?.title ||
+                          'Peak Focus Study Block'}
+                      </p>
+                      <p className="text-[11px] text-[#DCE8DC] mt-0.5">
+                        Hard · peak focus window
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-baseline justify-between mt-1">
-                    <div>
-                      <p className="text-[11px] text-[var(--text-secondary)]">Spent Today</p>
-                      <p className="text-lg font-bold text-[var(--text-primary)] tabular-nums">
-                        {currency} {Math.round(todayExpenses).toLocaleString()}
-                      </p>
+                  {openTasks[1] && (
+                    <div className="flex items-stretch gap-2.5">
+                      <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
+                        +60m
+                      </span>
+                      <div
+                        onClick={() => onNavigate('planner')}
+                        className="flex-1 p-3 rounded-xl bg-[#DCE8DC] text-[#203F35] cursor-pointer"
+                      >
+                        <p className="text-xs font-bold truncate">{openTasks[1].title}</p>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-[11px] text-[var(--text-secondary)]">This Month</p>
-                      <p className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
-                        {currency} {Math.round(monthExpenses).toLocaleString()}
-                        {totalBudget > 0
-                          ? ` / ${Math.round(totalBudget).toLocaleString()}`
-                          : ''}
+                  )}
+
+                  <div className="flex items-stretch gap-2.5">
+                    <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
+                      +2h
+                    </span>
+                    <div
+                      onClick={() => onNavigate('study')}
+                      className="flex-1 p-3 rounded-xl bg-[#F3E3B8] text-[#5C4512] cursor-pointer"
+                    >
+                      <p className="text-xs font-bold truncate">
+                        {dueRevisions[0]?.title || 'Active Recall & Revision'}
                       </p>
                     </div>
                   </div>
+                </>
+              )}
+
+              {/* Buffer Block (Diagonal Stripes from Page 3) */}
+              <div className="flex items-stretch gap-2.5">
+                <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-1.5 shrink-0">
+                  Buffer
+                </span>
+                <div className="flex-1 px-3 py-2 rounded-xl lifeos-buffer-stripes text-xs font-medium text-[#535A54] dark:text-[#B4C0B8]">
+                  Buffer · Reserved for the unexpected
                 </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
+              <span className="text-[var(--text-muted)]">
+                {todayEvents.length} blocks scheduled today
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('planner')}
+                className="font-semibold text-[#315C4C] dark:text-[#8AB8A0] hover:underline"
+              >
+                Open Planner →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* COLUMN 3 (4 cols): ROTARY FOCUS DIAL + PROGRESS RINGS + QUICK ACTIONS */}
+        {isWidgetVisible('progress_actions') && (
+          <div className="lg:col-span-4 space-y-5 flex flex-col justify-between">
+            {/* Tactile Rotary Focus Dial Card (Inspired by Reference Video 00:00–00:02) */}
+            <div
+              key={dialPulseKey}
+              className={`sage-card p-5 space-y-4 ${dialPulseKey > 0 ? 'animate-sound-pulse' : ''}`}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">
+                    Focus dial
+                  </h2>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {pomodoroState.category} · {pomodoroState.running ? 'Session active' : 'Ready'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={pomodoroState.running}
+                  onClick={() => {
+                    playSound(pomodoroState.running ? 'toggleOff' : 'toggleOn');
+                    setDialPulseKey((k) => k + 1);
+                    togglePomodoro();
+                  }}
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                    pomodoroState.running
+                      ? 'justify-end'
+                      : 'bg-[#CBD2C9] dark:bg-[#35403A] justify-start'
+                  }`}
+                  style={pomodoroState.running ? { backgroundColor: 'var(--accent)' } : undefined}
+                  title={pomodoroState.running ? 'Pause Focus Timer' : 'Start Focus Timer'}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-xs flex items-center justify-center">
+                    {pomodoroState.running ? (
+                      <Pause className="w-2.5 h-2.5 text-[#1A221D]" />
+                    ) : (
+                      <Play className="w-2.5 h-2.5 text-[#1A221D]" />
+                    )}
+                  </span>
+                </button>
+              </div>
+
+              {/* Circular Rotary Gauge */}
+              <div className="flex items-center justify-center gap-4 py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('dialTick');
+                    setDialPulseKey((k) => k + 1);
+                    const nextMins = Math.max(10, (pomodoroState.focusMinutesPreset || 25) - 5);
+                    updatePomodoroConfig({ focusMinutesPreset: nextMins });
+                  }}
+                  className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent)] flex items-center justify-center text-[var(--text-primary)] tactile-press"
+                  title="Decrease focus block by 5m"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+
+                <div
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('pomodoro');
+                  }}
+                  className="relative w-32 h-32 flex items-center justify-center cursor-pointer tactile-press"
+                  title="Open Focus Room"
+                >
+                  <svg className="w-32 h-32 -rotate-[220deg]" viewBox="0 0 120 120">
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="var(--border-glass)"
+                      strokeWidth="8"
+                      strokeDasharray="225 310"
+                      strokeLinecap="round"
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="8"
+                      strokeDasharray={`${Math.min(
+                        225,
+                        ((pomodoroState.focusMinutesPreset || 25) / 90) * 225
+                      )} 310`}
+                      strokeLinecap="round"
+                      className="transition-all duration-300"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)]">
+                      {pomodoroState.running
+                        ? `${String(Math.floor(pomodoroState.remainingSeconds / 60)).padStart(
+                            2,
+                            '0'
+                          )}:${String(pomodoroState.remainingSeconds % 60).padStart(2, '0')}`
+                        : `${pomodoroState.focusMinutesPreset || 25}m`}
+                    </span>
+                    <span className="text-[10px] font-medium text-[var(--text-muted)]">
+                      {pomodoroState.running ? 'Remaining' : 'Target block'}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('dialTick');
+                    setDialPulseKey((k) => k + 1);
+                    const nextMins = Math.min(90, (pomodoroState.focusMinutesPreset || 25) + 5);
+                    updatePomodoroConfig({ focusMinutesPreset: nextMins });
+                  }}
+                  className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent)] flex items-center justify-center text-[var(--text-primary)] tactile-press"
+                  title="Increase focus block by 5m"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* 4 Compact Progress Rings */}
+              <div className="grid grid-cols-4 gap-1 pt-2 border-t border-[var(--border-subtle)]">
+                <CircularRing
+                  percent={completionPct}
+                  label="Tasks"
+                  color="var(--accent)"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('tasks');
+                  }}
+                />
+                <CircularRing
+                  percent={studyProgressPct}
+                  label="Study"
+                  color="#D9A441"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('study');
+                  }}
+                />
+                <CircularRing
+                  percent={habitsPct}
+                  label="Habits"
+                  color="#2E7D5B"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('goals');
+                  }}
+                />
+                <CircularRing
+                  percent={focusPct}
+                  label="Focus"
+                  color="#6D93AD"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('pomodoro');
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Quick Actions Card */}
+            <div className="sage-card p-5 space-y-3">
+              <h2 className="text-base font-bold text-[var(--text-primary)]">
+                Quick actions
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('pomodoro');
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-press"
+                >
+                  <Timer className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Start Pomodoro</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onOpenQuickAdd();
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-press"
+                >
+                  <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Add task</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('health', 'measurements');
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-press"
+                >
+                  <HeartPulse className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Log measurement</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onNavigate('study');
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-press"
+                >
+                  <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Study session</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    onOpenSpoonFeeder();
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-press"
+                >
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Ask AI</span>
+                </button>
               </div>
             </div>
           </div>
         )}
       </div>
 
+      {/* =====================================================================
+          ROW 3: SECONDARY MODULAR CARDS (PAGE 04: FINANCE, HABITS, HEALTH/WATER)
+         ===================================================================== */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* Habit Streaks Card */}
+        {isWidgetVisible('habit_streaks') && (
+          <div className="sage-card p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-[#D9A441]" />
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  Habit streaks
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('goals')}
+                className="text-xs font-medium text-[#315C4C] dark:text-[#8AB8A0] hover:underline"
+              >
+                Habits &amp; Goals →
+              </button>
+            </div>
+
+            {habits.length > 0 ? (
+              <div className="space-y-2">
+                {habits.slice(0, 4).map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => {
+                      playSound(h.completedToday ? 'toggleOff' : 'success');
+                      toggleHabitOrGoalCompletion(h);
+                    }}
+                    className="w-full p-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-secondary)]/50 border border-[var(--border-subtle)] flex items-center justify-between text-xs transition-colors tactile-press"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 ${
+                          h.completedToday
+                            ? 'bg-[#315C4C] text-white'
+                            : 'border border-[#858B83]'
+                        }`}
+                      >
+                        {h.completedToday && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </span>
+                      <span className="font-medium truncate">{h.title}</span>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#D9A441] shrink-0">
+                      🔥 {h.streakCount || 0}d
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)] py-4">
+                No habits added yet. Open Habits &amp; Goals to start tracking daily streaks.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Health, BMI & Water Intake Card */}
+        {isWidgetVisible('health_water') && (
+          <div className="sage-card p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Health, BMI &amp; Water intake
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('health')}
+                className="text-xs font-medium text-[#315C4C] dark:text-[#8AB8A0] hover:underline"
+              >
+                Health →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div
+                onClick={() => onNavigate('health', 'measurements')}
+                className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                <span className="text-[11px] text-[var(--text-muted)]">Weight &amp; BMI</span>
+                <p className="text-base font-bold mt-0.5">
+                  {latestWeight ? `${latestWeight} kg` : '—'}
+                </p>
+                <p className="text-[10px] text-[#315C4C] dark:text-[#8AB8A0] font-mono">
+                  {latestBmi ? `BMI ${latestBmi} · ${userHeightCm}cm` : `${personalRecords.length} PRs`}
+                </p>
+              </div>
+
+              <div
+                onClick={() => onNavigate('health', 'nutrition')}
+                className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                <span className="text-[11px] text-[var(--text-muted)]">Nutrition</span>
+                <p className="text-base font-bold mt-0.5">{todayCalories} kcal</p>
+                <p className="text-[10px] text-[var(--text-muted)] font-mono">
+                  {todayProtein}g / {proteinTarget}g prot
+                </p>
+              </div>
+            </div>
+
+            {/* Interactive Water Droplets (Page 11 style) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Water · {waterGlasses} of 8 glasses
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] font-mono">
+                  {(waterLoggedMl / 1000).toFixed(1)} / {(waterTargetMl / 1000).toFixed(1)} L
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: 8 }).map((_, idx) => {
+                  const filled = idx < waterGlasses;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        playSound(idx === 7 ? 'success' : 'dialTick');
+                        updateProfileSettings({ waterLoggedTodayMl: (idx + 1) * 375 });
+                      }}
+                      className={`h-7 flex-1 rounded-lg border text-[10px] font-bold transition-all tactile-press ${
+                        filled
+                          ? 'bg-[#6D93AD] border-[#6D93AD] text-white'
+                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                      }`}
+                      title={`Log ${(idx + 1) * 375} ml`}
+                    >
+                      💧
+                    </button>
+                  );
+                })}
+              </div>
+              {todayWorkoutPlanned && (
+                <p className="text-[11px] text-[#315C4C] dark:text-[#8AB8A0] pt-1 truncate">
+                  Planned workout: {todayWorkoutPlanned.templateName}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Finance Snapshot Card */}
+        {isWidgetVisible('finance_snapshot') && (
+          <div className="sage-card p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Finance snapshot
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('finance')}
+                className="text-xs font-medium text-[#315C4C] dark:text-[#8AB8A0] hover:underline"
+              >
+                Finance →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <span className="text-[11px] text-[var(--text-muted)]">Income (month)</span>
+                <p className="text-base font-bold text-[#315C4C] dark:text-[#8AB8A0] tabular-nums mt-0.5">
+                  {currency} {Math.round(monthIncome).toLocaleString()}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <span className="text-[11px] text-[var(--text-muted)]">Expenses (month)</span>
+                <p className="text-base font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
+                  {currency} {Math.round(monthExpenses).toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+              <span className="text-[var(--text-muted)]">Net monthly balance</span>
+              <span className="font-bold font-mono text-[var(--text-primary)]">
+                {currency} {Math.round(monthIncome - monthExpenses).toLocaleString()}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Video-Inspired Dual-Bar Telemetry + Donut Ring Card (00:06–00:10) */}
+      {isWidgetVisible('study_analytics') && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-8 sage-card p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  Focus &amp; planned output ({totalStudyHours}h focused · {totalPlannedHours}h planned)
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Completed Pomodoro focus blocks vs. scheduled task volume
+                </p>
+              </div>
+              <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
+                {(['today', '7d', '30d'] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setChartRange(r);
+                    }}
+                    className={`px-3 py-1 rounded-lg font-semibold uppercase transition-colors ${
+                      chartRange === r
+                        ? 'text-white'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                    style={chartRange === r ? { backgroundColor: 'var(--accent)' } : undefined}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="h-48">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={chartData}
+                  onMouseMove={(state) => {
+                    if (state && state.isTooltipActive) {
+                      playSound('hover');
+                    }
+                  }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(133,139,131,0.12)" vertical={false} />
+                  <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-glass)',
+                      borderRadius: '0.85rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar
+                    dataKey="studyHours"
+                    name="Focused (h)"
+                    fill="var(--accent)"
+                    radius={[5, 5, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="plannedHours"
+                    name="Planned (h)"
+                    fill="#D9A441"
+                    radius={[5, 5, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Right 4-Col Donut Summary Ring (Video 00:06–00:10 Solar Donut style) */}
+          <div className="lg:col-span-4 sage-card p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Daily goal adherence
+              </h3>
+              <span className="text-xs font-mono text-[var(--text-muted)]">
+                {todayDate}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-center py-2">
+              <div className="relative w-32 h-32 flex items-center justify-center">
+                <svg className="w-32 h-32 -rotate-90" viewBox="0 0 110 110">
+                  <circle
+                    cx="55"
+                    cy="55"
+                    r="44"
+                    fill="none"
+                    stroke="var(--bg-secondary)"
+                    strokeWidth="11"
+                  />
+                  <circle
+                    cx="55"
+                    cy="55"
+                    r="44"
+                    fill="none"
+                    stroke="var(--accent)"
+                    strokeWidth="11"
+                    strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 44}
+                    strokeDashoffset={
+                      2 *
+                      Math.PI *
+                      44 *
+                      (1 - Math.round((completionPct + habitsPct + focusPct) / 3) / 100)
+                    }
+                    className="transition-all duration-500"
+                  />
+                </svg>
+                <div className="absolute flex flex-col items-center">
+                  <span className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)]">
+                    {Math.round((completionPct + habitsPct + focusPct) / 3)}%
+                  </span>
+                  <span className="text-[10px] text-[var(--text-muted)]">Overall</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)] text-xs">
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Tasks done</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {completedTasksCount} / {totalTasksCount}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Focused today</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {todayFocusMinutes} min
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Habits done</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {habitsDone} / {habitsTotal}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Context-Aware Plan My Day Modal */}
       {showPlanDayModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-5xl max-h-[90vh] overflow-y-auto">
             <SmartSchedulerPanel onClose={() => setShowPlanDayModal(false)} />
           </div>

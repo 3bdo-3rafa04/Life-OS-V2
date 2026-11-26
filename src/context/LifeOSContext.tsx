@@ -365,6 +365,7 @@ const createDefaultPersonalProfile = (): UserProfile => ({
   proteinTargetGrams: 165,
   waterTargetMl: 3000,
   waterLoggedTodayMl: 0,
+  heightCm: 175,
   aiRoutineAutoApprove: true,
 });
 
@@ -1425,9 +1426,17 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         date: sanitizeString(data.date, 16, todayDate),
         title: sanitizeString(data.title, 200, 'Health Entry'),
         ...(data.weightKg !== undefined ? { weightKg: Number(data.weightKg) } : {}),
+        ...(data.heightCm !== undefined ? { heightCm: Number(data.heightCm) } : {}),
+        ...(data.bmi !== undefined ? { bmi: Number(data.bmi) } : {}),
+        ...(data.bodyFatPct !== undefined ? { bodyFatPct: Number(data.bodyFatPct) } : {}),
         ...(data.waistCm !== undefined ? { waistCm: Number(data.waistCm) } : {}),
         ...(data.chestCm !== undefined ? { chestCm: Number(data.chestCm) } : {}),
+        ...(data.hipsCm !== undefined ? { hipsCm: Number(data.hipsCm) } : {}),
         ...(data.armsCm !== undefined ? { armsCm: Number(data.armsCm) } : {}),
+        ...(data.bicepsCm !== undefined ? { bicepsCm: Number(data.bicepsCm) } : {}),
+        ...(data.forearmsCm !== undefined ? { forearmsCm: Number(data.forearmsCm) } : {}),
+        ...(data.thighsCm !== undefined ? { thighsCm: Number(data.thighsCm) } : {}),
+        ...(data.calvesCm !== undefined ? { calvesCm: Number(data.calvesCm) } : {}),
         ...(data.durationMinutes !== undefined
           ? { durationMinutes: Math.round(data.durationMinutes) }
           : {}),
@@ -1456,9 +1465,17 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         };
         if (data.weightKg !== undefined) payload.weightKg = Number(data.weightKg);
+        if (data.heightCm !== undefined) payload.heightCm = Number(data.heightCm);
+        if (data.bmi !== undefined) payload.bmi = Number(data.bmi);
+        if (data.bodyFatPct !== undefined) payload.bodyFatPct = Number(data.bodyFatPct);
         if (data.waistCm !== undefined) payload.waistCm = Number(data.waistCm);
         if (data.chestCm !== undefined) payload.chestCm = Number(data.chestCm);
+        if (data.hipsCm !== undefined) payload.hipsCm = Number(data.hipsCm);
         if (data.armsCm !== undefined) payload.armsCm = Number(data.armsCm);
+        if (data.bicepsCm !== undefined) payload.bicepsCm = Number(data.bicepsCm);
+        if (data.forearmsCm !== undefined) payload.forearmsCm = Number(data.forearmsCm);
+        if (data.thighsCm !== undefined) payload.thighsCm = Number(data.thighsCm);
+        if (data.calvesCm !== undefined) payload.calvesCm = Number(data.calvesCm);
         if (data.durationMinutes !== undefined) {
           payload.durationMinutes = Math.round(data.durationMinutes);
         }
@@ -2180,6 +2197,16 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (partial.title !== undefined) clean.title = sanitizeString(partial.title, 200);
     if (partial.date !== undefined) clean.date = sanitizeString(partial.date, 16);
     if (partial.weightKg !== undefined) clean.weightKg = Number(partial.weightKg);
+    if (partial.heightCm !== undefined) clean.heightCm = Number(partial.heightCm);
+    if (partial.bmi !== undefined) clean.bmi = Number(partial.bmi);
+    if (partial.bodyFatPct !== undefined) clean.bodyFatPct = Number(partial.bodyFatPct);
+    if (partial.waistCm !== undefined) clean.waistCm = Number(partial.waistCm);
+    if (partial.chestCm !== undefined) clean.chestCm = Number(partial.chestCm);
+    if (partial.hipsCm !== undefined) clean.hipsCm = Number(partial.hipsCm);
+    if (partial.bicepsCm !== undefined) clean.bicepsCm = Number(partial.bicepsCm);
+    if (partial.forearmsCm !== undefined) clean.forearmsCm = Number(partial.forearmsCm);
+    if (partial.thighsCm !== undefined) clean.thighsCm = Number(partial.thighsCm);
+    if (partial.calvesCm !== undefined) clean.calvesCm = Number(partial.calvesCm);
     if (partial.durationMinutes !== undefined) {
       clean.durationMinutes = Math.round(partial.durationMinutes);
     }
