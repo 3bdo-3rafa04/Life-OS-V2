@@ -588,7 +588,7 @@ export function buildTrainingLoadLog(params: {
     workoutTitle: params.workoutTitle,
     durationMinutes: params.durationMinutes,
     rpe: params.rpe,
-    totalSets: totalSets || 4,
+    totalSets,
     rawVolumeKg: Math.round(rawVolumeKg),
     adjustedVolumeLoad: Math.round(adjustedVolumeLoad),
     setsByMuscleGroup,
@@ -776,13 +776,15 @@ export function analyzeWeeklyTrainingLoadAndRecovery(params: {
     (totalDurationMinutes * 6.5) / 7 + (workoutsThisWeek >= 4 ? 120 : workoutsThisWeek >= 2 ? 60 : 0)
   );
   const recommendedDailyCalories = params.baseCalorieTarget + extraCaloriesForTraining;
-  const weightForProtein = params.latestWeightKg || 75;
   const proteinMultiplier =
     workoutsThisWeek >= 4 || loadStatus === 'high_fatigue_risk' ? 2.1 : 1.8;
-  const recommendedProteinGrams = Math.max(
-    params.baseProteinTarget,
-    Math.round(weightForProtein * proteinMultiplier)
-  );
+  const recommendedProteinGrams =
+    params.latestWeightKg && params.latestWeightKg > 0
+      ? Math.max(
+          params.baseProteinTarget,
+          Math.round(params.latestWeightKg * proteinMultiplier)
+        )
+      : params.baseProteinTarget;
 
   return {
     workoutsThisWeek,

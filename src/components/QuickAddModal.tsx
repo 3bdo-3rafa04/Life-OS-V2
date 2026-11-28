@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useLifeOS } from '../context/LifeOSContext';
 import { TaskItem } from '../types';
+import { addDaysToDateStr } from '../services/schedulingEngine';
 
 interface QuickAddModalProps {
   onClose: () => void;
@@ -8,6 +9,7 @@ interface QuickAddModalProps {
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({ onClose }) => {
   const {
+    todayDate,
     createTask,
     createCalendarEvent,
     createKnowledgeItem,
@@ -37,9 +39,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ onClose }) => {
       | 'critical';
 
     const isTomorrow = /\btomorrow\b/i.test(text);
-    const dateObj = new Date();
-    if (isTomorrow) dateObj.setDate(dateObj.getDate() + 1);
-    const dateStr = dateObj.toISOString().split('T')[0];
+    const dateStr = isTomorrow ? addDaysToDateStr(todayDate, 1) : todayDate;
 
     const parts = text.split('·').map((s) => s.trim());
     const cleanTitle =

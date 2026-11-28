@@ -65,7 +65,12 @@ export const GoalsRankView: React.FC = () => {
   const nextLevelXp = rpgLevelInfo.xpRequiredForNextLevel;
   const currentLevelProgress = rpgLevelInfo.progressPercent;
 
-  const uncompletedLecturesCount = studyItems.filter((s) => s.status === 'unstudied').length;
+  const uncompletedLectures = studyItems.filter((s) => s.status === 'unstudied');
+  const uncompletedLecturesCount = uncompletedLectures.length;
+  const uncompletedLecturesHours =
+    Math.round(
+      (uncompletedLectures.reduce((acc, s) => acc + (s.estimatedMinutes || 45), 0) / 60) * 10
+    ) / 10;
 
   const handleCreateGoal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,17 +149,16 @@ export const GoalsRankView: React.FC = () => {
     setShowAddRewardModal(false);
   };
 
-  // Helper to generate the 14-day completion strip for a habit based on its streakCount & completedToday
-  const build14DayStrip = (streak: number, completedToday: boolean, seedIdx: number) => {
+  // Helper to generate the 14-day completion strip strictly from real streakCount & completedToday
+  const build14DayStrip = (streak: number, completedToday: boolean) => {
     const arr: boolean[] = [];
     for (let i = 13; i >= 0; i--) {
       if (i === 0) {
         arr.push(completedToday);
-      } else if (i <= streak) {
-        arr.push(true);
+      } else if (completedToday) {
+        arr.push(i < streak);
       } else {
-        // Deterministic pattern for earlier history days before current streak
-        arr.push((i + seedIdx) % 3 !== 0 && streak > 1);
+        arr.push(i >= 1 && i <= streak);
       }
     }
     return arr;
@@ -252,9 +256,9 @@ export const GoalsRankView: React.FC = () => {
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {habits.map((h, idx) => {
-                    const strip = build14DayStrip(h.streakCount, h.completedToday, idx);
-                    const bestStreak = Math.max(h.streakCount, h.streakCount + ((idx % 3) + 2));
+                  {habits.map((h) => {
+                    const strip = build14DayStrip(h.streakCount, h.completedToday);
+                    const bestStreak = h.streakCount;
 
                     return (
                       <div
@@ -431,40 +435,49 @@ export const GoalsRankView: React.FC = () => {
               <div className="p-6 rounded-2xl bg-[#DCE8DC] dark:bg-[#24332C] text-[#203F35] dark:text-[#F0F4F1] space-y-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#315C4C] dark:text-[#8FB9A8]">
-                    AI goal breakdown
+                    Goal &amp; Study Breakdown
                   </span>
                   <p className="text-xs font-semibold mt-0.5">
-                    Goal: &ldquo;{goals[0]?.title || 'Finish all course lectures before exam'}&rdquo;
+                    {goals[0]
+                      ? `Goal: “${goals[0].title}”`
+                      : uncompletedLecturesCount > 0
+                      ? 'Active Study Queue Breakdown'
+                      : 'Create a goal or add study lectures to see a live breakdown.'}
                   </p>
                 </div>
 
-                <ol className="space-y-1.5 text-xs">
-                  <li className="flex items-center gap-2">
-                    <span className="font-bold">①</span>
-                    <span>
-                      Identify remaining lectures ({Math.max(6, uncompletedLecturesCount)} left)
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="font-bold">②</span>
-                    <span>
-                      Estimate study time ({Math.max(9, Math.round(uncompletedLecturesCount * 0.75))}{' '}
-                      hours total)
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="font-bold">③</span>
-                    <span>Spread across free days (1–2 lectures/day)</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="font-bold">④</span>
-                    <span>Schedule revision before exam</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="font-bold">⑤</span>
-                    <span>Track &amp; adjust if a day is missed</span>
-                  </li>
-                </ol>
+                {goals.length > 0 || uncompletedLecturesCount > 0 ? (
+                  <ol className="space-y-1.5 text-xs">
+                    <li className="flex items-center gap-2">
+                      <span className="font-bold">①</span>
+                      <span>
+                        Remaining unstudied items: {uncompletedLecturesCount}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="font-bold">②</span>
+                      <span>
+                        Estimated study time: {uncompletedLecturesHours} hours total
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="font-bold">③</span>
+                      <span>
+                        Open workspace tasks: {tasks.filter((t) => t.status !== 'completed').length}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <span className="font-bold">④</span>
+                      <span>
+                        Completed study items: {studyItems.filter((s) => s.status !== 'unstudied').length} of {studyItems.length}
+                      </span>
+                    </li>
+                  </ol>
+                ) : (
+                  <p className="text-xs opacity-80">
+                    No goals or unstudied items in your workspace yet.
+                  </p>
+                )}
               </div>
             </div>
           )}

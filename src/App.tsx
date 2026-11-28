@@ -19,6 +19,10 @@ import { PixelAvatarSprite } from './components/PixelStudyRoomCanvas';
 import { CommunityView } from './components/CommunityView';
 import { AppearanceProvider, useAppearance } from './context/AppearanceContext';
 import {
+  SoundAnimationsOverlay,
+  ReactiveSoundVisualizer,
+} from './components/SoundAnimationsLayer';
+import {
   Home,
   CalendarRange,
   BookOpen,
@@ -202,6 +206,7 @@ const LifeOSShell: React.FC = () => {
     studyItems,
     knowledgeItems,
     aiLogs,
+    todayDate,
     pomodoroState,
     togglePomodoro,
     completePomodoroSession,
@@ -321,7 +326,7 @@ const LifeOSShell: React.FC = () => {
   const totalTasksCount = tasks.length;
   const openTasksCount = totalTasksCount - completedTasksCount;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayDate;
   const dueTodayTasks = tasks.filter(
     (t) => t.status !== 'completed' && t.dueDate.startsWith(todayStr)
   );
@@ -689,7 +694,7 @@ const LifeOSShell: React.FC = () => {
               <span className="hidden sm:inline">Ask AI</span>
             </button>
 
-            {/* Sound Effects Toggle with Animated Soundwave Bars */}
+            {/* Sound Effects Toggle with Live Reactive Soundwave Visualizer */}
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}
               className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs transition-all tactile-press ${
@@ -702,18 +707,10 @@ const LifeOSShell: React.FC = () => {
               {soundEnabled ? (
                 <>
                   <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span className="hidden sm:flex items-end gap-[2px] h-3">
-                    <span
-                      className="w-[2px] h-full rounded-full sound-bar-1"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                    />
-                    <span
-                      className="w-[2px] h-full rounded-full sound-bar-2"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                    />
-                    <span
-                      className="w-[2px] h-full rounded-full sound-bar-3"
-                      style={{ backgroundColor: 'var(--accent)' }}
+                  <span className="hidden sm:inline-flex">
+                    <ReactiveSoundVisualizer
+                      variant="compact"
+                      activeAmbient={pomodoroState.running}
                     />
                   </span>
                 </>
@@ -1419,6 +1416,8 @@ const LifeOSShell: React.FC = () => {
           onCloseModal={closeRpgWorld}
         />
       )}
+      {/* Global Acoustic Wave Sound Animations Overlay */}
+      <SoundAnimationsOverlay />
     </div>
   );
 };

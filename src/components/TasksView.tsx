@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLifeOS } from '../context/LifeOSContext';
 import { TaskItem } from '../types';
+import { addDaysToDateStr } from '../services/schedulingEngine';
 import {
   Plus,
   Play,
@@ -197,9 +198,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ onNavigateCalendar }) => {
   };
 
   const handleDeferTask = async (task: TaskItem, days = 1) => {
-    const base = new Date(task.dueDate || todayDate);
-    base.setDate(base.getDate() + days);
-    const nextDate = base.toISOString().split('T')[0];
+    const nextDate = addDaysToDateStr(task.dueDate || todayDate, days);
     await updateTask(task, {
       dueDate: nextDate,
       status: 'deferred',

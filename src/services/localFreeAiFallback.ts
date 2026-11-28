@@ -159,23 +159,15 @@ export function parseSchedulePdfClientFallback(params: {
     }
   }
 
-  if (lectures.length === 0) {
-    for (let i = 1; i <= 4; i++) {
-      lectures.push({
-        lectureNumber: i,
-        title: `Lecture 0${i}: ${cleanName || moduleCode} — Core Topic ${i}`,
-        estimatedMinutes: 45,
-        difficulty: i >= 3 ? 'HIGH' : 'MEDIUM',
-      });
-    }
-  }
-
   return {
     detectedModuleCode: moduleCode,
     detectedModuleTitle: cleanName || 'Imported Schedule Module',
-    summary: `Extracted ${lectures.length} lectures${
-      calendarEvents.length > 0 ? ` and ${calendarEvents.length} scheduled calendar slots` : ''
-    } from "${fileNameHint}".`,
+    summary:
+      lectures.length > 0 || calendarEvents.length > 0
+        ? `Extracted ${lectures.length} lectures${
+            calendarEvents.length > 0 ? ` and ${calendarEvents.length} scheduled calendar slots` : ''
+          } from "${fileNameHint}".`
+        : `No readable schedule items were extracted from "${fileNameHint}".`,
     lectures,
     calendarEvents,
   };

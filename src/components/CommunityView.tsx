@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useLifeOS } from '../context/LifeOSContext.tsx';
 import { NavDestination } from '../types.ts';
 import { AmbientSoundType } from '../services/rpgGamificationEngine.ts';
+import { addDaysToDateStr } from '../services/schedulingEngine.ts';
 import {
   Users,
   Timer,
@@ -60,18 +61,18 @@ const INITIAL_CIRCLES: FocusCircle[] = [
     title: 'Clinical & Academic Deep Study Sanctuary',
     category: 'Study',
     description: 'Structured 50/10 Pomodoro blocks for lectures, spaced repetition, and exam prep.',
-    activeCount: 18,
+    activeCount: 0,
     recommendedMinutes: 50,
     ambientPreset: 'rain',
     ambientLabel: 'Rain on Window',
-    joined: true,
+    joined: false,
   },
   {
     id: 'circle-builders',
     title: 'Calm Systems & Deep Work Atelier',
     category: 'Deep Work',
     description: 'Distraction-free 45-minute execution sprints for high-leverage projects and writing.',
-    activeCount: 12,
+    activeCount: 0,
     recommendedMinutes: 45,
     ambientPreset: 'brown_noise',
     ambientLabel: 'Deep Focus Warm Noise',
@@ -82,18 +83,18 @@ const INITIAL_CIRCLES: FocusCircle[] = [
     title: 'Dawn & Morning Clarity Circle',
     category: 'Early Risers',
     description: 'First-hour priorities, reflection, and morning review before the world wakes.',
-    activeCount: 24,
+    activeCount: 0,
     recommendedMinutes: 25,
     ambientPreset: 'night_wind',
     ambientLabel: 'Forest Wind',
-    joined: true,
+    joined: false,
   },
   {
     id: 'circle-vitality',
     title: 'Strength, Mobility & Recovery Guild',
     category: 'Health',
     description: 'Progressive overload tracking, daily hydration accountability, and sleep hygiene.',
-    activeCount: 15,
+    activeCount: 0,
     recommendedMinutes: 30,
     ambientPreset: 'fireplace',
     ambientLabel: 'Cozy Hearth',
@@ -101,55 +102,14 @@ const INITIAL_CIRCLES: FocusCircle[] = [
   },
 ];
 
-const INITIAL_POSTS: CommunityPost[] = [
-  {
-    id: 'post-blueprint-1',
-    authorName: 'Dr. Layla M.',
-    authorRank: 'Grandmaster',
-    authorLevel: 24,
-    timestamp: '2 hours ago',
-    type: 'blueprint',
-    title: '3-Pass Active Recall & Spaced Repetition Protocol',
-    body: 'Instead of passive re-reading, structure every lecture into a 1st-pass concept map, a 24h flashcard synthesis, and a 7-day clinical vignette quiz. Import this checklist directly into your Planner.',
-    metricsTag: '94% Exam Retention',
-    blueprintData: {
-      type: 'task',
-      items: [
-        { title: 'Pass 1: Extract Core Concept Anchors (25m)', category: 'Study' },
-        { title: 'Pass 2: Convert Weak Subtopics into Active Flashcards', category: 'Study' },
-        { title: 'Pass 3: Timed Self-Test Without Notes', category: 'Study' },
-      ],
-    },
-    likes: 31,
-    likedByMe: false,
-  },
-  {
-    id: 'post-blueprint-2',
-    authorName: 'Omar K.',
-    authorRank: 'Master',
-    authorLevel: 16,
-    timestamp: '5 hours ago',
-    type: 'blueprint',
-    title: 'Calm Intelligence Evening Shutdown & Recovery Habit Stack',
-    body: 'Closing open loops 60 minutes before sleep improved my deep sleep score and next-morning focus time by 40%. Here is the 2-step habit stack you can adopt.',
-    metricsTag: '+40% Morning Focus',
-    blueprintData: {
-      type: 'habit',
-      items: [
-        { title: 'Plan Top 3 Priorities for Tomorrow before 9:30 PM', category: 'Productivity' },
-        { title: 'Log Daily Nutrition, Hydration & Body Metrics', category: 'Health' },
-      ],
-    },
-    likes: 22,
-    likedByMe: true,
-  },
-];
+const INITIAL_POSTS: CommunityPost[] = [];
 
-const STORAGE_KEY = 'lifeos_community_hub_v1';
+const STORAGE_KEY = 'lifeos_community_hub_v2';
 
 export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
   const {
     profile,
+    todayDate,
     rpgLevelInfo,
     rpgRankEval,
     pomodoroSessions,
@@ -190,20 +150,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
   const [joinedChallenges, setJoinedChallenges] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem(`${STORAGE_KEY}_challenges`);
-      return saved
-        ? JSON.parse(saved)
-        : {
-            'chal-study-sprint': true,
-            'chal-habit-streak': true,
-            'chal-vitality': true,
-            'chal-recall': false,
-          };
+      return saved ? JSON.parse(saved) : {};
     } catch {
-      return {
-        'chal-study-sprint': true,
-        'chal-habit-streak': true,
-        'chal-vitality': true,
-      };
+      return {};
     }
   });
 
@@ -243,9 +192,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
 
   // Real user metrics calculated from Life OS context for Live Accountability Challenges
   const liveChallengeMetrics = useMemo(() => {
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    const sevenDaysIso = sevenDaysAgo.toISOString().slice(0, 10);
+    const sevenDaysIso = addDaysToDateStr(todayDate, -7);
 
     const weeklyFocusMinutes = pomodoroSessions
       .filter((s) => s.mode === 'focus' && (s.date || '') >= sevenDaysIso)
@@ -268,7 +215,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
       weeklyWorkouts,
       masteredStudyItems,
     };
-  }, [pomodoroSessions, goalsHabits, healthLogs, studyItems, profile?.streakDays]);
+  }, [pomodoroSessions, goalsHabits, healthLogs, studyItems, profile?.streakDays, todayDate]);
 
   const challengesList = [
     {
@@ -341,22 +288,14 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
 
   const handleToggleCircleMembership = (circleId: string) => {
     setCircles((prev) =>
-      prev.map((c) =>
-        c.id === circleId
-          ? {
-              ...c,
-              joined: !c.joined,
-              activeCount: c.joined ? Math.max(1, c.activeCount - 1) : c.activeCount + 1,
-            }
-          : c
-      )
+      prev.map((c) => (c.id === circleId ? { ...c, joined: !c.joined } : c))
     );
   };
 
   const handleImportBlueprint = async (post: CommunityPost) => {
     if (!post.blueprintData || importedIds[post.id]) return;
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = todayDate;
     if (post.blueprintData.type === 'task') {
       for (const item of post.blueprintData.items) {
         await createTask({
@@ -564,8 +503,12 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
                     {circle.category}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#284C3B] dark:text-[#A8B9A0]">
-                    <span className="w-2 h-2 rounded-full bg-[#2E6F4E] animate-pulse" />
-                    {circle.activeCount} focusing now
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        circle.joined ? 'bg-[#2E6F4E]' : 'bg-[#858B83]/50'
+                      }`}
+                    />
+                    {circle.joined ? 'Joined Circle' : 'Focus Room'}
                   </span>
                 </div>
 
@@ -769,7 +712,17 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
 
           {/* Community Feed & Shared Blueprints */}
           <div className="lg:col-span-2 space-y-4">
-            {posts.map((post) => (
+            {posts.length === 0 ? (
+              <div className="sage-card p-10 text-center space-y-2 border border-dashed border-[var(--border-subtle)]">
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  No milestones published yet
+                </p>
+                <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">
+                  Use the form on the left to attach a real milestone, study streak, or personal record from your Life OS workspace.
+                </p>
+              </div>
+            ) : (
+              posts.map((post) => (
               <div key={post.id} className="sage-card p-6 space-y-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -862,7 +815,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigate }) => {
                   </span>
                 </div>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}

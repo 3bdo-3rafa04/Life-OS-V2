@@ -255,6 +255,50 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     soundEngine.play(type);
   }, []);
 
+  // Global pointer origin tracking & universal tactile click/switch feedback
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      soundEngine.setLastPointerOrigin(e.clientX, e.clientY);
+    };
+
+    const handleGlobalClick = (e: MouseEvent) => {
+      if (!soundEngine.isEnabled()) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const interactive = target.closest(
+        'button, [role="button"], [role="switch"], [role="tab"], input[type="checkbox"], input[type="radio"], select'
+      ) as HTMLElement | null;
+      if (!interactive) return;
+
+      // Skip if component handler already played a specific sound in this event tick
+      if (soundEngine.getLastPlayedAgeMs() < 60) return;
+
+      soundEngine.setLastPointerOrigin(e.clientX, e.clientY);
+
+      if (
+        interactive.getAttribute('role') === 'switch' ||
+        (interactive instanceof HTMLInputElement && interactive.type === 'checkbox')
+      ) {
+        const checked =
+          interactive.getAttribute('aria-checked') === 'true' ||
+          (interactive instanceof HTMLInputElement && interactive.checked);
+        soundEngine.play(checked ? 'toggleOn' : 'toggleOff', e.clientX, e.clientY);
+      } else {
+        soundEngine.play('click', e.clientX, e.clientY);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
+    document.addEventListener('click', handleGlobalClick, { capture: false, passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      document.removeEventListener('click', handleGlobalClick);
+    };
+  }, []);
+
   return (
     <AppearanceContext.Provider
       value={{

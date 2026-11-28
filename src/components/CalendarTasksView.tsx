@@ -8,7 +8,6 @@ import {
   roundUpToNext5Minutes,
   addDaysToDateStr,
 } from '../services/schedulingEngine.ts';
-import { parseSchedulePdfClientFallback } from '../services/localFreeAiFallback.ts';
 import {
   Plus,
   X,
@@ -386,25 +385,18 @@ export const CalendarTasksView: React.FC<CalendarTasksViewProps> = ({
         }
       });
 
-      let data: any;
-      try {
-        const res = await fetch('/api/ai/parse-schedule-pdf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            attachment: attachmentPayload,
-            moduleCode: studyModules[0]?.code || 'MOD101',
-            todayDate,
-          }),
-        });
-        if (!res.ok) throw new Error('Fallback to local PDF parser');
-        data = await res.json();
-      } catch {
-        data = parseSchedulePdfClientFallback({
+      const res = await fetch('/api/ai/parse-schedule-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           attachment: attachmentPayload,
           moduleCode: studyModules[0]?.code || 'MOD101',
           todayDate,
-        });
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed to parse schedule PDF (${res.status})`);
       }
 
       setCalParsedEvents(Array.isArray(data.calendarEvents) ? data.calendarEvents : []);

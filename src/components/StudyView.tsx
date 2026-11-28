@@ -1,10 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { useLifeOS } from '../context/LifeOSContext.tsx';
 import { StudyItemRecord } from '../types.ts';
-import {
-  parseSchedulePdfClientFallback,
-  synthesizeStudyClientFallback,
-} from '../services/localFreeAiFallback.ts';
+import { addDaysToDateStr } from '../services/schedulingEngine.ts';
 import {
   FileText,
   Plus,
@@ -168,18 +165,18 @@ export const StudyView: React.FC<StudyViewProps> = ({
     return { module: next, days };
   }, [studyModules, todayDate]);
 
-  // 14-day review forecast computed from studyItems.nextReviewDate
+  // 14-day review forecast computed from studyItems.nextReviewDate (overdue items rolled into Today)
   const forecastData = useMemo(() => {
     const arr: { day: string; due: number }[] = [];
     for (let i = 0; i < 14; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() + i);
-      const iso = d.toISOString().split('T')[0];
-      const count = studyItems.filter((s) => s.nextReviewDate === iso).length;
+      const iso = addDaysToDateStr(todayDate, i);
+      const count = studyItems.filter((s) =>
+        i === 0 ? s.nextReviewDate <= todayDate || s.status === 'review_due' : s.nextReviewDate === iso
+      ).length;
       arr.push({ day: iso.slice(8, 10), due: count });
     }
     return arr;
-  }, [studyItems]);
+  }, [studyItems, todayDate]);
 
   const handleCreateModule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,25 +230,18 @@ export const StudyView: React.FC<StudyViewProps> = ({
         selectedItem.notes ||
         selectedItem.backAnswer ||
         `Study topic: ${selectedItem.title} in module ${selectedItem.moduleCode}`;
-      let data: any;
-      try {
-        const res = await fetch('/api/ai/study-synthesis', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            moduleCode: selectedItem.moduleCode,
-            lectureTitle: selectedItem.title,
-            rawContent,
-          }),
-        });
-        if (!res.ok) throw new Error('Fallback to local synthesis');
-        data = await res.json();
-      } catch {
-        data = synthesizeStudyClientFallback({
+      const res = await fetch('/api/ai/study-synthesis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           moduleCode: selectedItem.moduleCode,
           lectureTitle: selectedItem.title,
           rawContent,
-        });
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Study synthesis failed (${res.status})`);
       }
       const summary = data.sourceSummary || data.result || 'Synthesized summary.';
       setAiSynthesisText(summary);
@@ -275,6 +265,10 @@ export const StudyView: React.FC<StudyViewProps> = ({
           });
         }
       }
+    } catch (err) {
+      setPdfBannerMessage(
+        err instanceof Error ? `Error: ${err.message}` : 'Study synthesis failed.'
+      );
     } finally {
       setSynthesizing(false);
     }
@@ -330,27 +324,19 @@ export const StudyView: React.FC<StudyViewProps> = ({
         }
       });
 
-      let data: any;
-      try {
-        const res = await fetch('/api/ai/study-synthesis', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            moduleCode,
-            lectureTitle: cleanTitle,
-            rawContent: `Synthesize attached lecture file: ${file.name}`,
-            attachment: attachmentPayload,
-          }),
-        });
-        if (!res.ok) throw new Error('Fallback to local PDF synthesis');
-        data = await res.json();
-      } catch {
-        data = synthesizeStudyClientFallback({
+      const res = await fetch('/api/ai/study-synthesis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           moduleCode,
           lectureTitle: cleanTitle,
           rawContent: `Synthesize attached lecture file: ${file.name}`,
           attachment: attachmentPayload,
-        });
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Lecture PDF synthesis failed (${res.status})`);
       }
 
       const summaryText =
@@ -463,25 +449,18 @@ export const StudyView: React.FC<StudyViewProps> = ({
         }
       });
 
-      let data: any;
-      try {
-        const res = await fetch('/api/ai/parse-schedule-pdf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            attachment: attachmentPayload,
-            moduleCode,
-            todayDate,
-          }),
-        });
-        if (!res.ok) throw new Error('Fallback to local PDF parser');
-        data = await res.json();
-      } catch {
-        data = parseSchedulePdfClientFallback({
+      const res = await fetch('/api/ai/parse-schedule-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           attachment: attachmentPayload,
           moduleCode,
           todayDate,
-        });
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Schedule PDF parsing failed (${res.status})`);
       }
 
       const parsedLectures = Array.isArray(data.lectures) ? data.lectures : [];

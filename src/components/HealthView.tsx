@@ -16,6 +16,7 @@ import {
   generateWeeklyFitnessCoachReport,
   evaluateFiveCoreFitnessQuestions,
 } from '../services/fitnessIntelligenceEngine.ts';
+import { addDaysToDateStr } from '../services/schedulingEngine.ts';
 import {
   Plus,
   Trash2,
@@ -406,7 +407,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
         return measurements[i].heightCm!;
       }
     }
-    return profile?.heightCm || 175;
+    return profile?.heightCm || 0;
   }, [measurements, profile?.heightCm]);
 
   const currentBmiData = useMemo(() => {
@@ -486,9 +487,12 @@ export const HealthView: React.FC<HealthViewProps> = ({
         label: 'Height',
         unit: 'cm',
         preferLower: false,
-        latest: effectiveHeightCm,
-        prev: effectiveHeightCm,
-        delta: 0,
+        ...(() => {
+          const h = getLastTwoValues((m) => m.heightCm);
+          return h.latest !== null
+            ? h
+            : { latest: effectiveHeightCm > 0 ? effectiveHeightCm : null, prev: null, delta: null };
+        })(),
       },
       {
         label: 'BMI (auto)',
@@ -634,9 +638,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
     let cutoffIso = '0000-00-00';
     if (measurementPeriod !== 'ALL') {
       const days = measurementPeriod === '7D' ? 7 : measurementPeriod === '30D' ? 30 : 90;
-      const d = new Date();
-      d.setDate(d.getDate() - days);
-      cutoffIso = d.toISOString().slice(0, 10);
+      cutoffIso = addDaysToDateStr(todayDate, -days);
     }
 
     return measurements
@@ -982,7 +984,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
     const missedCount = workoutSchedules.filter((w) => w.status === 'missed').length;
     const restCount = workoutSchedules.filter((w) => w.status === 'rest_day').length;
     const denom = completedCount + missedCount;
-    const consistencyPct = denom > 0 ? Math.round((completedCount / denom) * 100) : 100;
+    const consistencyPct = denom > 0 ? Math.round((completedCount / denom) * 100) : 0;
     return { completedCount, plannedCount, missedCount, restCount, consistencyPct };
   }, [workoutSchedules]);
 
@@ -3431,60 +3433,86 @@ export const HealthView: React.FC<HealthViewProps> = ({
          ===================================================================== */}
       {activeTab === 'sleep_water' && (
         <div className="space-y-4">
-          {/* Top Row: Steps, Sleep, Water (Matches Page 11 Visual Concept Book) */}
+          {/* Top Row: Weekly Training, Sleep, Water */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Steps Card */}
+            {/* Weekly Training Card (Real logged workout minutes over last 7 days) */}
             <div className="sage-card p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-[#E8EDE8]">Steps</h2>
-                <span className="text-xs text-[#9AA79E]">goal 10,000</span>
+                <h2 className="text-sm font-bold text-[#E8EDE8]">Weekly Training</h2>
+                <span className="text-xs text-[#9AA79E]">
+                  {loadRecoverySummary.workoutsThisWeek} sessions
+                </span>
               </div>
               <div className="text-3xl font-bold text-[#E8EDE8] font-mono">
-                {(6800 + loadRecoverySummary.workoutsThisWeek * 650).toLocaleString()}
+                {loadRecoverySummary.totalDurationMinutes} min
               </div>
               <div className="grid grid-cols-7 gap-1.5 items-end h-20 pt-2">
-                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => {
-                  const pct = [68, 82, 95, 74, 88, 62, 79][idx];
-                  return (
-                    <div key={idx} className="flex flex-col items-center gap-1">
-                      <div className="w-full h-14 rounded-md bg-[#2C3932]/50 flex items-end overflow-hidden">
-                        <div
-                          className={`w-full rounded-md ${
-                            idx === 2 || idx === 4 ? 'bg-[#315C4C]' : 'bg-[#9BB9A2]/75'
-                          }`}
-                          style={{ height: `${pct}%` }}
-                        />
+                {(() => {
+                  const last7DaysWorkouts = Array.from({ length: 7 }, (_, idx) => {
+                    const dateStr = addDaysToDateStr(todayDate, -6 + idx);
+                    const label = new Date(`${dateStr}T12:00:00Z`).toLocaleDateString('en-US', {
+                      weekday: 'narrow',
+                      timeZone: 'UTC',
+                    });
+                    const mins = workouts
+                      .filter((w) => w.date === dateStr)
+                      .reduce((sum, w) => sum + (w.durationMinutes || 0), 0);
+                    return { dateStr, label, mins };
+                  });
+                  const maxMins = Math.max(30, ...last7DaysWorkouts.map((d) => d.mins));
+                  return last7DaysWorkouts.map((d) => {
+                    const pct = d.mins > 0 ? Math.min(100, Math.round((d.mins / maxMins) * 100)) : 0;
+                    return (
+                      <div key={d.dateStr} className="flex flex-col items-center gap-1" title={`${d.dateStr}: ${d.mins} min`}>
+                        <div className="w-full h-14 rounded-md bg-[#2C3932]/50 flex items-end overflow-hidden">
+                          <div
+                            className={`w-full rounded-md ${
+                              d.dateStr === todayDate ? 'bg-[#315C4C]' : 'bg-[#9BB9A2]/75'
+                            }`}
+                            style={{ height: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-[#9AA79E]">{d.label}</span>
                       </div>
-                      <span className="text-[10px] text-[#9AA79E]">{d}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </div>
             </div>
 
-            {/* Sleep Card */}
+            {/* Sleep Card (Real recovery check-in logs over last 7 days) */}
             <div className="sage-card p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-[#E8EDE8]">Sleep</h2>
-                <span className="text-xs text-[#9AA79E]">last night</span>
+                <span className="text-xs text-[#9AA79E]">latest log</span>
               </div>
               <div className="text-3xl font-bold text-[#E8EDE8] font-mono">
-                {recoveryLogs[0]?.sleepHours ? `${recoveryLogs[0].sleepHours} hrs` : '7.5 hrs'}
+                {(() => {
+                  const sortedSleep = [...recoveryLogs]
+                    .filter((r) => typeof r.sleepHours === 'number' && r.sleepHours > 0)
+                    .sort((a, b) => b.date.localeCompare(a.date));
+                  return sortedSleep[0] ? `${sortedSleep[0].sleepHours} hrs` : '—';
+                })()}
               </div>
               <div className="grid grid-cols-7 gap-1.5 items-end h-20 pt-2">
-                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => {
-                  const rec = recoveryLogs[idx];
-                  const hrs = rec?.sleepHours ?? [7.2, 7.5, 6.8, 7.8, 7.5, 8.2, 7.5][idx];
-                  const pct = Math.min(100, Math.round((hrs / 9) * 100));
+                {Array.from({ length: 7 }, (_, idx) => {
+                  const dateStr = addDaysToDateStr(todayDate, -6 + idx);
+                  const label = new Date(`${dateStr}T12:00:00Z`).toLocaleDateString('en-US', {
+                    weekday: 'narrow',
+                    timeZone: 'UTC',
+                  });
+                  const rec = recoveryLogs.find((r) => r.date === dateStr);
+                  const hrs = rec?.sleepHours ?? 0;
+                  const pct = hrs > 0 ? Math.min(100, Math.round((hrs / 9) * 100)) : 0;
                   return (
-                    <div key={idx} className="flex flex-col items-center gap-1">
+                    <div key={dateStr} className="flex flex-col items-center gap-1" title={`${dateStr}: ${hrs > 0 ? `${hrs} hrs` : 'No sleep logged'}`}>
                       <div className="w-full h-14 rounded-md bg-[#2C3932]/50 flex items-end overflow-hidden">
                         <div
                           className="w-full rounded-md bg-[#315C4C]"
                           style={{ height: `${pct}%` }}
                         />
                       </div>
-                      <span className="text-[10px] text-[#9AA79E]">{d}</span>
+                      <span className="text-[10px] text-[#9AA79E]">{label}</span>
                     </div>
                   );
                 })}
@@ -3641,7 +3669,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
                 </span>
                 <p className="text-xs leading-relaxed">
                   {latestWeightSnapshot?.explanation ||
-                    'Weight is trending steady while strength and recovery remain balanced. Sleep and hydration directly support your morning focus blocks.'}
+                    'Log body measurements and recovery check-ins to unlock real weight and performance trend analysis.'}
                 </p>
               </div>
 
@@ -3649,11 +3677,29 @@ export const HealthView: React.FC<HealthViewProps> = ({
                 <div className="flex items-center justify-between text-xs font-semibold">
                   <span>Goals · Weight</span>
                   <span className="font-mono">
-                    {latestMeasurement?.weightKg ?? 74} → {targetWeightKg ?? 72} kg
+                    {latestMeasurement?.weightKg ? `${latestMeasurement.weightKg} kg` : '—'} →{' '}
+                    {targetWeightKg > 0 ? `${targetWeightKg} kg` : 'Not set'}
                   </span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-white/60 dark:bg-black/30 overflow-hidden">
-                  <div className="h-full rounded-full bg-[#315C4C] w-3/4" />
+                  <div
+                    className="h-full rounded-full bg-[#315C4C] transition-all"
+                    style={{
+                      width: `${(() => {
+                        const firstW = measurements.find((m) => m.weightKg && m.weightKg > 0)?.weightKg;
+                        const currW = latestMeasurement?.weightKg;
+                        if (!currW || targetWeightKg <= 0) return 0;
+                        if (!firstW || firstW === targetWeightKg) return currW === targetWeightKg ? 100 : 0;
+                        const totalSpan = Math.abs(firstW - targetWeightKg);
+                        const covered = Math.abs(firstW - currW);
+                        const movingRightDir =
+                          (targetWeightKg < firstW && currW <= firstW) ||
+                          (targetWeightKg > firstW && currW >= firstW);
+                        if (!movingRightDir) return 0;
+                        return Math.min(100, Math.max(0, Math.round((covered / totalSpan) * 100)));
+                      })()}%`,
+                    }}
+                  />
                 </div>
               </div>
             </div>

@@ -4,13 +4,18 @@ import {
   AiActionLogRecord,
   TaskItem,
   CalendarEventItem,
+  StudyModuleItem,
   StudyItemRecord,
   KnowledgeItemRecord,
   FinanceRecordItem,
   GoalHabitRecord,
   DailyReviewRecord,
   UserProfile,
+  PomodoroMode,
+  PomodoroCategory,
+  WorkoutSchedule,
 } from '../types';
+import { RPG_SHOP_ITEMS } from '../services/rpgGamificationEngine';
 import {
   Sparkles,
   Send,
@@ -31,7 +36,6 @@ import {
 } from 'lucide-react';
 import { SmartSchedulerPanel } from './SmartSchedulerPanel';
 import { ScheduleGenerationResult, EnergyLevel } from '../services/schedulingEngine';
-import { executeLocalSpoonFeederFallback } from '../services/localFreeAiFallback';
 
 type RolePersonaId = 'operator' | 'study_tutor' | 'schedule_architect' | 'finance_health_coach';
 type ModelTierId = 'general' | 'fast' | 'interactive' | 'deep';
@@ -98,9 +102,9 @@ const ROLE_PERSONAS: RolePersonaOption[] = [
 const MODEL_TIERS: { id: ModelTierId; label: string; badge: string; desc: string }[] = [
   {
     id: 'general',
-    label: 'General (gemini-3.8-flash)',
-    badge: 'gemini-3.8-flash',
-    desc: 'Balanced speed, multimodal PDF reading & 20-tool execution',
+    label: 'General (gemini-4-hydrogen)',
+    badge: 'gemini-4-hydrogen',
+    desc: 'Balanced speed, multimodal PDF reading & full 30-tool execution',
   },
   {
     id: 'fast',
@@ -111,13 +115,13 @@ const MODEL_TIERS: { id: ModelTierId; label: string; badge: string; desc: string
   {
     id: 'interactive',
     label: 'Interactive (Thinking Med)',
-    badge: 'gemini-3.8-flash · Med',
+    badge: 'gemini-4-hydrogen · Med',
     desc: 'Enhanced multi-step workspace orchestration & PDF synthesis',
   },
   {
     id: 'deep',
     label: 'Deep Reasoning (Thinking High)',
-    badge: 'gemini-3.8-flash · High',
+    badge: 'gemini-4-hydrogen · High',
     desc: 'Maximum reasoning depth for dense lecture PDFs & schedule architecture',
   },
 ];
@@ -174,8 +178,14 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
     currentTimeStr,
     timezone,
     persistentMemory,
+    activeScheduleProposal,
     setScheduleProposal,
+    approveProposedScheduleBlock,
+    approveAllProposedScheduleBlocks,
     addOrUpdateLearnedRule,
+    updateEnergyProfile,
+    confirmLearnedRule,
+    deleteLearnedRule,
     generateSmartSchedule,
     adaptSmartSchedule,
     createTask,
@@ -185,6 +195,8 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
     updateCalendarEvent,
     deleteCalendarEvent,
     createStudyModule,
+    updateStudyModule,
+    deleteStudyModule,
     createStudyItem,
     updateStudyItem,
     deleteStudyItem,
@@ -202,6 +214,30 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
     deleteGoalHabit,
     saveDailyReview,
     updateProfileSettings,
+    pomodoroState,
+    startPomodoro,
+    pausePomodoro,
+    resetPomodoro,
+    switchPomodoroMode,
+    updatePomodoroConfig,
+    completePomodoroSession,
+    recoveryLogs,
+    workoutSchedules,
+    targetWeightKg,
+    logRecoveryCheckIn,
+    scheduleWorkoutSession,
+    updateWorkoutScheduleStatus,
+    setTargetWeightKg,
+    rpgState,
+    rpgMissions,
+    rpgAchievements,
+    rpgRankEval,
+    rpgLevelInfo,
+    claimRpgMissionReward,
+    claimRpgAchievementReward,
+    purchaseRpgShopItem,
+    equipRpgItem,
+    generateAiPersonalizedMissions,
     logAiAction,
     resolveAiProposal,
     deleteAiLog,
@@ -339,6 +375,24 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
       return (
         events.find((ev) => ev.title.toLowerCase() === q) ||
         events.find((ev) => ev.title.toLowerCase().includes(q))
+      );
+    }
+    return undefined;
+  };
+
+  const findStudyModule = (id?: unknown, codeOrTitleMatch?: unknown) => {
+    if (id) {
+      const byId = studyModules.find((m) => m.id === String(id));
+      if (byId) return byId;
+    }
+    if (codeOrTitleMatch) {
+      const q = String(codeOrTitleMatch).toLowerCase().trim();
+      return (
+        studyModules.find((m) => m.code.toLowerCase() === q) ||
+        studyModules.find((m) => m.title.toLowerCase() === q) ||
+        studyModules.find(
+          (m) => m.code.toLowerCase().includes(q) || m.title.toLowerCase().includes(q)
+        )
       );
     }
     return undefined;
@@ -549,50 +603,75 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
           completionScore: r.completionScore,
           wins: r.wins,
         })),
+        pomodoroState: {
+          mode: pomodoroState.mode,
+          running: pomodoroState.running,
+          focusMinutesPreset: pomodoroState.focusMinutesPreset,
+          shortBreakMinutesPreset: pomodoroState.shortBreakMinutesPreset,
+          longBreakMinutesPreset: pomodoroState.longBreakMinutesPreset,
+          sessionNumber: pomodoroState.sessionNumber,
+          category: pomodoroState.category,
+        },
+        recoveryLogs: recoveryLogs.slice(0, 10).map((r) => ({
+          id: r.id,
+          date: r.date,
+          sleepHours: r.sleepHours,
+          generalRecoveryScore: r.generalRecoveryScore,
+          muscleSoreness: r.muscleSoreness,
+          fatigueLevel: r.fatigueLevel,
+        })),
+        workoutSchedules: workoutSchedules.slice(0, 14).map((w) => ({
+          id: w.id,
+          templateName: w.templateName,
+          targetMuscleGroups: w.targetMuscleGroups,
+          date: w.date,
+          startTime: w.startTime,
+          endTime: w.endTime,
+          status: w.status,
+        })),
+        targetWeightKg,
+        rpgSummary: {
+          level: rpgLevelInfo.level,
+          xp: profile?.xp || 0,
+          coins: profile?.coins || 0,
+          rankTitle: rpgRankEval.rank,
+          activeMissions: rpgMissions.map((m) => ({
+            id: m.id,
+            title: m.title,
+            completed: m.currentValue >= m.targetValue,
+            claimed: m.claimed,
+            progress: `${m.currentValue}/${m.targetValue}`,
+          })),
+          ownedItemIds: rpgState.ownedItemIds,
+        },
       };
 
-      let data: any;
-      try {
-        const res = await fetch('/api/ai/spoon-feeder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: textToSend,
-            message: textToSend,
-            history: historyPayload,
-            rolePersona,
-            modelTier,
-            customSystemInstruction:
-              customSystemInstruction.trim() || activePersona.defaultInstruction,
-            contextSnapshot,
-            attachment: currentAttachment
-              ? {
-                  fileName: currentAttachment.fileName,
-                  mimeType: currentAttachment.mimeType,
-                  base64Data: currentAttachment.base64Data,
-                  textContent: currentAttachment.textContent,
-                }
-              : undefined,
-          }),
-        });
-
-        if (!res.ok) {
-          throw new Error('Fallback to local free AI engine');
-        }
-        data = await res.json();
-      } catch {
-        data = executeLocalSpoonFeederFallback(
-          textToSend,
+      const res = await fetch('/api/ai/spoon-feeder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: textToSend,
+          message: textToSend,
+          history: historyPayload,
+          rolePersona,
+          modelTier,
+          customSystemInstruction:
+            customSystemInstruction.trim() || activePersona.defaultInstruction,
           contextSnapshot,
-          currentAttachment
+          attachment: currentAttachment
             ? {
                 fileName: currentAttachment.fileName,
                 mimeType: currentAttachment.mimeType,
                 base64Data: currentAttachment.base64Data,
                 textContent: currentAttachment.textContent,
               }
-            : undefined
-        );
+            : undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `AI request failed (${res.status})`);
       }
 
       const calls: { name: string; args: Record<string, unknown> }[] =
@@ -600,6 +679,9 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
 
       const executedSummaries: string[] = [];
       let latestSynthesizedBundle: SynthesizedBundle | undefined;
+      let latestStagedProposal: ScheduleGenerationResult | undefined = data.scheduleProposal as
+        | ScheduleGenerationResult
+        | undefined;
 
       for (const call of calls) {
         const name = call.name;
@@ -744,11 +826,31 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
           if (target) {
             const partial: Partial<CalendarEventItem> = {};
             if (args.newTitle) partial.title = String(args.newTitle);
+            if (
+              args.eventType &&
+              ['fixed', 'lecture', 'study_block', 'workout', 'prayer', 'routine', 'exam'].includes(
+                String(args.eventType)
+              )
+            ) {
+              partial.eventType = String(args.eventType) as CalendarEventItem['eventType'];
+            }
             if (args.date) partial.date = String(args.date);
             if (args.startTime) partial.startTime = String(args.startTime);
             if (args.endTime) partial.endTime = String(args.endTime);
-            if (args.location) partial.location = String(args.location);
+            if (args.location !== undefined) partial.location = String(args.location);
+            if (args.isProtectedAnchor !== undefined) {
+              partial.isProtectedAnchor = Boolean(args.isProtectedAnchor);
+            }
             await updateCalendarEvent(target.id, partial);
+            await logAiAction({
+              actionTitle: `Updated event: ${partial.title || target.title}`,
+              toolName: 'update_calendar_event',
+              permissionLevel: 'routine_write',
+              status: 'executed',
+              targetModule: 'calendar',
+              summary: `Updated "${partial.title || target.title}" (${partial.date || target.date})`,
+              payloadJson: JSON.stringify(args),
+            });
             executedSummaries.push(`Updated Event: ${partial.title || target.title}`);
           }
         }
@@ -758,6 +860,15 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
           const target = findEvent(args.eventId, args.titleMatch);
           if (target) {
             await deleteCalendarEvent(target.id);
+            await logAiAction({
+              actionTitle: `Deleted event: ${target.title}`,
+              toolName: 'delete_calendar_event',
+              permissionLevel: 'routine_write',
+              status: 'executed',
+              targetModule: 'calendar',
+              summary: `Deleted calendar event "${target.title}"`,
+              payloadJson: JSON.stringify(args),
+            });
             executedSummaries.push(`Deleted Event: ${target.title}`);
           }
         }
@@ -777,8 +888,136 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             examDate,
             totalLectures,
             completedLectures: 0,
+            ...(args.targetGrade ? { targetGrade: String(args.targetGrade) } : {}),
           });
           executedSummaries.push(`Created Study Module: ${code}`);
+        }
+
+        // 7B. UPDATE STUDY MODULE (e.g. Exam Date, Title, Code, Lecture Counts)
+        else if (name === 'update_study_module') {
+          const target = findStudyModule(args.moduleId, args.codeOrTitleMatch);
+          if (target) {
+            const partial: Partial<Omit<StudyModuleItem, 'id' | 'ownerId'>> = {};
+            if (args.newCode) partial.code = String(args.newCode).toUpperCase();
+            if (args.newTitle) partial.title = String(args.newTitle);
+            if (args.term) partial.term = String(args.term);
+            if (args.examDate) partial.examDate = String(args.examDate);
+            if (args.totalLectures !== undefined) {
+              partial.totalLectures = Math.max(0, Number(args.totalLectures));
+            }
+            if (args.completedLectures !== undefined) {
+              partial.completedLectures = Math.max(0, Number(args.completedLectures));
+            }
+            if (args.targetGrade !== undefined) partial.targetGrade = String(args.targetGrade);
+
+            await updateStudyModule(target.id, partial);
+
+            // Keep linked Calendar exam event synchronized when examDate changes
+            let syncedExamEventTitle: string | null = null;
+            if (partial.examDate && args.syncExamCalendarEvent !== false) {
+              const linkedExam = events.find(
+                (ev) =>
+                  ev.linkedRecordId === target.id ||
+                  (ev.eventType === 'exam' &&
+                    (ev.title.toLowerCase().includes(target.code.toLowerCase()) ||
+                      ev.title.toLowerCase().includes(target.title.toLowerCase())))
+              );
+              if (linkedExam) {
+                await updateCalendarEvent(linkedExam.id, { date: partial.examDate });
+                syncedExamEventTitle = linkedExam.title;
+              }
+            }
+
+            await logAiAction({
+              actionTitle: `Updated module: ${partial.code || target.code}`,
+              toolName: 'update_study_module',
+              permissionLevel: 'routine_write',
+              status: 'executed',
+              targetModule: 'study',
+              summary: `Updated "${partial.code || target.code}"${
+                partial.examDate ? ` (examDate → ${partial.examDate})` : ''
+              }${syncedExamEventTitle ? ` + synced calendar "${syncedExamEventTitle}"` : ''}`,
+              payloadJson: JSON.stringify(args),
+            });
+            executedSummaries.push(
+              `Updated Module: ${partial.code || target.code}${
+                partial.examDate ? ` (Exam → ${partial.examDate})` : ''
+              }`
+            );
+          }
+        }
+
+        // 7C. DELETE STUDY MODULE
+        else if (name === 'delete_study_module') {
+          const target = findStudyModule(args.moduleId, args.codeOrTitleMatch);
+          if (target) {
+            await deleteStudyModule(target.id);
+            if (args.deleteLinkedItems !== false) {
+              const linkedItems = studyItems.filter((s) => s.moduleId === target.id);
+              for (const item of linkedItems) {
+                await deleteStudyItem(item.id);
+              }
+              const linkedExams = events.filter(
+                (ev) =>
+                  ev.linkedRecordId === target.id ||
+                  (ev.eventType === 'exam' &&
+                    (ev.title.toLowerCase().includes(target.code.toLowerCase()) ||
+                      ev.title.toLowerCase().includes(target.title.toLowerCase())))
+              );
+              for (const ev of linkedExams) {
+                await deleteCalendarEvent(ev.id);
+              }
+            }
+            await logAiAction({
+              actionTitle: `Deleted module: ${target.code}`,
+              toolName: 'delete_study_module',
+              permissionLevel: 'routine_write',
+              status: 'executed',
+              targetModule: 'study',
+              summary: `Deleted study module "${target.code} — ${target.title}"`,
+              payloadJson: JSON.stringify(args),
+            });
+            executedSummaries.push(`Deleted Module: ${target.code}`);
+          }
+        }
+
+        // 7D. CREATE INDIVIDUAL STUDY ITEM (LECTURE OR FLASHCARD)
+        else if (name === 'create_study_item') {
+          const targetMod =
+            findStudyModule(args.moduleId, args.moduleCode) || studyModules[0];
+          const rawItemType = String(args.itemType || 'lecture').toLowerCase();
+          const itemType: StudyItemRecord['itemType'] =
+            rawItemType === 'flashcard' ? 'flashcard' : 'lecture';
+          const rawStatus = String(args.status || (itemType === 'flashcard' ? 'review_due' : 'unstudied'));
+          const status: StudyItemRecord['status'] = [
+            'unstudied',
+            'studied',
+            'review_due',
+            'mastered',
+          ].includes(rawStatus)
+            ? (rawStatus as StudyItemRecord['status'])
+            : 'unstudied';
+          const rawImportance = String(args.importance || 'high').toLowerCase();
+          const importance: StudyItemRecord['importance'] =
+            rawImportance === 'low' || rawImportance === 'medium' ? rawImportance : 'high';
+          const title = String(args.title || 'Study Item');
+
+          await createStudyItem({
+            moduleId: targetMod?.id || '',
+            moduleCode: targetMod?.code || String(args.moduleCode || 'STUDY').toUpperCase(),
+            title,
+            itemType,
+            status,
+            importance,
+            estimatedMinutes: Number(args.estimatedMinutes) || (itemType === 'flashcard' ? 5 : 45),
+            confidenceRating: 3,
+            repetitionCount: 0,
+            nextReviewDate: String(args.nextReviewDate || todayDate),
+            ...(args.notes ? { notes: String(args.notes) } : {}),
+            ...(args.frontPrompt ? { frontPrompt: String(args.frontPrompt) } : {}),
+            ...(args.backAnswer ? { backAnswer: String(args.backAnswer) } : {}),
+          });
+          executedSummaries.push(`Added ${itemType}: ${title}`);
         }
 
         // 8. SYNTHESIZE LECTURE & FLASHCARDS (FROM PDF OR TOPIC)
@@ -891,8 +1130,20 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
               ) {
                 partial.status = String(args.status) as StudyItemRecord['status'];
               }
+              if (
+                args.importance &&
+                ['high', 'medium', 'low'].includes(String(args.importance))
+              ) {
+                partial.importance = String(args.importance) as StudyItemRecord['importance'];
+              }
+              if (args.estimatedMinutes !== undefined) {
+                partial.estimatedMinutes = Number(args.estimatedMinutes);
+              }
               if (args.confidenceRating !== undefined) {
                 partial.confidenceRating = Math.min(5, Math.max(1, Number(args.confidenceRating)));
+              }
+              if (args.nextReviewDate !== undefined) {
+                partial.nextReviewDate = String(args.nextReviewDate);
               }
               if (args.notes !== undefined) partial.notes = String(args.notes);
               if (args.frontPrompt !== undefined) partial.frontPrompt = String(args.frontPrompt);
@@ -928,15 +1179,23 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             ? (rawStatus as KnowledgeItemRecord['status'])
             : 'in_progress';
 
+          const progTotal = Number(args.progressTotal) || 1;
+          const progCurrent =
+            args.progressCurrent !== undefined
+              ? Number(args.progressCurrent)
+              : status === 'completed'
+              ? progTotal
+              : 0;
+
           await createKnowledgeItem({
             title,
             itemType,
-            authorOrSource: String(args.creatorOrSource || 'Spoon Feeder AI'),
+            authorOrSource: String(args.authorOrSource || args.creatorOrSource || 'Spoon Feeder AI'),
             status,
-            progressCurrent: status === 'completed' ? 1 : 0,
-            progressTotal: 1,
-            progressUnit: itemType === 'book' ? 'pages' : 'items',
-            tags: String(args.categoryTag || 'General'),
+            progressCurrent: progCurrent,
+            progressTotal: progTotal,
+            progressUnit: String(args.progressUnit || (itemType === 'book' ? 'pages' : 'items')),
+            tags: String(args.tags || args.categoryTag || 'General'),
             takeaways: String(args.takeaways || ''),
           });
           executedSummaries.push(`Saved to Library: ${title}`);
@@ -952,6 +1211,9 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             } else {
               const partial: Partial<KnowledgeItemRecord> = {};
               if (args.newTitle) partial.title = String(args.newTitle);
+              if (args.authorOrSource !== undefined) {
+                partial.authorOrSource = String(args.authorOrSource);
+              }
               if (
                 args.status &&
                 ['wishlist', 'planned', 'in_progress', 'paused', 'completed'].includes(
@@ -960,7 +1222,15 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
               ) {
                 partial.status = String(args.status) as KnowledgeItemRecord['status'];
               }
-              if (args.categoryTag) partial.tags = String(args.categoryTag);
+              if (args.progressCurrent !== undefined) {
+                partial.progressCurrent = Number(args.progressCurrent);
+              }
+              if (args.progressTotal !== undefined) {
+                partial.progressTotal = Number(args.progressTotal);
+              }
+              if (args.tags || args.categoryTag) {
+                partial.tags = String(args.tags || args.categoryTag);
+              }
               if (args.takeaways !== undefined) partial.takeaways = String(args.takeaways);
               await updateKnowledgeItem(target.id, partial);
               executedSummaries.push(`Updated Library Note: ${partial.title || target.title}`);
@@ -978,16 +1248,40 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
               ? 'measurement'
               : 'workout';
           const title = String(args.title || args.label || 'Health entry');
+          const weightVal = args.weightKg !== undefined ? Number(args.weightKg) : undefined;
+          const heightVal =
+            args.heightCm !== undefined ? Number(args.heightCm) : profile?.heightCm;
+          const autoBmi =
+            weightVal && heightVal && heightVal > 0
+              ? Number((weightVal / Math.pow(heightVal / 100, 2)).toFixed(1))
+              : undefined;
 
-          await createHealthLog({
-            logType,
-            date: todayDate,
-            title,
-            calories: Number(args.calories) || 0,
-            proteinGrams: Number(args.proteinGrams) || 0,
-            durationMinutes: Number(args.durationMinutes) || 0,
-            weightKg: Number(args.weightKg) || undefined,
-          });
+          await createHealthLog(
+            {
+              logType,
+              date: args.date ? String(args.date) : todayDate,
+              title,
+              calories: Number(args.calories) || 0,
+              proteinGrams: Number(args.proteinGrams) || 0,
+              carbsGrams: args.carbsGrams !== undefined ? Number(args.carbsGrams) : undefined,
+              fatGrams: args.fatGrams !== undefined ? Number(args.fatGrams) : undefined,
+              durationMinutes: Number(args.durationMinutes) || 0,
+              volumeKg: args.volumeKg !== undefined ? Number(args.volumeKg) : undefined,
+              weightKg: weightVal,
+              heightCm: args.heightCm !== undefined ? Number(args.heightCm) : undefined,
+              bmi: autoBmi,
+              bodyFatPct: args.bodyFatPct !== undefined ? Number(args.bodyFatPct) : undefined,
+              waistCm: args.waistCm !== undefined ? Number(args.waistCm) : undefined,
+              chestCm: args.chestCm !== undefined ? Number(args.chestCm) : undefined,
+              hipsCm: args.hipsCm !== undefined ? Number(args.hipsCm) : undefined,
+              bicepsCm: args.bicepsCm !== undefined ? Number(args.bicepsCm) : undefined,
+              forearmsCm: args.forearmsCm !== undefined ? Number(args.forearmsCm) : undefined,
+              thighsCm: args.thighsCm !== undefined ? Number(args.thighsCm) : undefined,
+              calvesCm: args.calvesCm !== undefined ? Number(args.calvesCm) : undefined,
+              notes: args.notes ? String(args.notes) : undefined,
+            },
+            Boolean(args.scheduleOnCalendar)
+          );
 
           await logAiAction({
             actionTitle: `Logged ${logType}: ${title}`,
@@ -1011,12 +1305,23 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             } else {
               await updateHealthLog(target.id, {
                 title: args.newTitle ? String(args.newTitle) : undefined,
+                date: args.date ? String(args.date) : undefined,
                 calories: args.calories !== undefined ? Number(args.calories) : undefined,
                 proteinGrams:
                   args.proteinGrams !== undefined ? Number(args.proteinGrams) : undefined,
                 durationMinutes:
                   args.durationMinutes !== undefined ? Number(args.durationMinutes) : undefined,
                 weightKg: args.weightKg !== undefined ? Number(args.weightKg) : undefined,
+                heightCm: args.heightCm !== undefined ? Number(args.heightCm) : undefined,
+                bodyFatPct: args.bodyFatPct !== undefined ? Number(args.bodyFatPct) : undefined,
+                waistCm: args.waistCm !== undefined ? Number(args.waistCm) : undefined,
+                chestCm: args.chestCm !== undefined ? Number(args.chestCm) : undefined,
+                hipsCm: args.hipsCm !== undefined ? Number(args.hipsCm) : undefined,
+                bicepsCm: args.bicepsCm !== undefined ? Number(args.bicepsCm) : undefined,
+                forearmsCm: args.forearmsCm !== undefined ? Number(args.forearmsCm) : undefined,
+                thighsCm: args.thighsCm !== undefined ? Number(args.thighsCm) : undefined,
+                calvesCm: args.calvesCm !== undefined ? Number(args.calvesCm) : undefined,
+                notes: args.notes !== undefined ? String(args.notes) : undefined,
               });
               executedSummaries.push(`Updated Health Log: ${target.title}`);
             }
@@ -1025,11 +1330,119 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
 
         // 14. LOG WATER INTAKE
         else if (name === 'log_water_intake') {
-          const amountMl = Number(args.amountMl) || 250;
-          await updateProfileSettings({
-            waterLoggedTodayMl: Math.min(20000, (profile?.waterLoggedTodayMl || 0) + amountMl),
-          });
-          executedSummaries.push(`Logged +${amountMl}ml Water`);
+          if (args.setTotalMl !== undefined) {
+            const totalMl = Math.min(20000, Math.max(0, Number(args.setTotalMl)));
+            await updateProfileSettings({ waterLoggedTodayMl: totalMl });
+            executedSummaries.push(`Set Water Intake: ${totalMl}ml`);
+          } else {
+            const amountMl = Number(args.addMl ?? args.amountMl) || 250;
+            await updateProfileSettings({
+              waterLoggedTodayMl: Math.min(20000, (profile?.waterLoggedTodayMl || 0) + amountMl),
+            });
+            executedSummaries.push(`Logged +${amountMl}ml Water`);
+          }
+        }
+
+        // 14B. MANAGE FITNESS RECOVERY, WORKOUT SCHEDULES & TARGET WEIGHT
+        else if (name === 'manage_fitness_recovery') {
+          const action = String(args.action || '');
+          if (action === 'log_recovery') {
+            const sleepHours = Number(args.sleepHours ?? 7.5);
+            const muscleSoreness = Math.min(10, Math.max(1, Number(args.muscleSoreness ?? 3)));
+            const fatigueLevel = Math.min(10, Math.max(1, Number(args.fatigueLevel ?? 3)));
+            const sleepQuality = Math.min(
+              10,
+              Math.max(1, Number(args.sleepQuality ?? Math.round(sleepHours)))
+            );
+            const energyLevel = Math.min(
+              10,
+              Math.max(1, Number(args.energyLevel ?? 11 - fatigueLevel))
+            );
+            const defaultScore = Math.max(
+              10,
+              Math.min(100, Math.round(sleepHours * 10 - muscleSoreness * 3 - fatigueLevel * 3 + 35))
+            );
+            const generalRecoveryScore =
+              args.generalRecoveryScore !== undefined
+                ? Math.min(100, Math.max(0, Number(args.generalRecoveryScore)))
+                : defaultScore;
+            await logRecoveryCheckIn({
+              date: String(args.date || todayDate),
+              sleepHours,
+              sleepQuality,
+              energyLevel,
+              muscleSoreness,
+              fatigueLevel,
+              generalRecoveryScore,
+              notes: args.notes ? String(args.notes) : undefined,
+            });
+            executedSummaries.push(`Logged Recovery Check-in (${sleepHours}h sleep)`);
+          } else if (action === 'schedule_workout') {
+            const templateName = String(args.title || 'Strength Training');
+            const date = String(args.date || todayDate);
+            const startTime = String(args.startTime || '17:00');
+            const endTime = String(args.endTime || '18:00');
+            const [sh, sm] = startTime.split(':').map(Number);
+            const [eh, em] = endTime.split(':').map(Number);
+            const computedMinutes =
+              Number.isFinite(sh) && Number.isFinite(eh)
+                ? Math.max(15, eh * 60 + (em || 0) - (sh * 60 + (sm || 0)))
+                : 60;
+            const validMuscles = ['Chest', 'Back', 'Legs', 'Shoulders', 'Arms', 'Core', 'Full Body'] as const;
+            const rawMuscle = String(args.muscleFocus || 'Full Body');
+            const matchedMuscle =
+              validMuscles.find((m) => m.toLowerCase() === rawMuscle.toLowerCase()) || 'Full Body';
+            await scheduleWorkoutSession(
+              {
+                templateName,
+                targetMuscleGroups: [matchedMuscle],
+                plannedDurationMinutes:
+                  args.plannedDurationMinutes !== undefined
+                    ? Math.max(15, Number(args.plannedDurationMinutes))
+                    : computedMinutes,
+                plannedExercises: [],
+                date,
+                startTime,
+                endTime,
+                status: 'planned',
+                notes: args.notes ? String(args.notes) : undefined,
+              },
+              true
+            );
+            executedSummaries.push(`Scheduled Workout: ${templateName} (${date} ${startTime})`);
+          } else if (action === 'update_workout_schedule') {
+            const q = String(args.titleMatch || '').toLowerCase().trim();
+            const target = workoutSchedules.find(
+              (w) =>
+                (args.scheduleId ? w.id === String(args.scheduleId) : false) ||
+                (q ? w.templateName.toLowerCase().includes(q) : false)
+            );
+            if (target) {
+              const status = (
+                ['planned', 'completed', 'missed', 'rest_day'].includes(String(args.status))
+                  ? String(args.status)
+                  : 'completed'
+              ) as WorkoutSchedule['status'];
+              await updateWorkoutScheduleStatus(
+                target.id,
+                status,
+                args.date && args.startTime && args.endTime
+                  ? {
+                      date: String(args.date),
+                      startTime: String(args.startTime),
+                      endTime: String(args.endTime),
+                    }
+                  : undefined
+              );
+              executedSummaries.push(`Updated Workout "${target.templateName}" → ${status}`);
+            }
+          } else if (action === 'set_target_weight' && args.targetWeightKg !== undefined) {
+            const kg = Number(args.targetWeightKg);
+            if (kg > 0) {
+              await setTargetWeightKg(kg);
+              executedSummaries.push(`Target Weight → ${kg} kg`);
+            }
+          }
         }
 
         // 15. FINANCE RECORD (CREATE OR STAGE)
@@ -1103,6 +1516,9 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
                     ? Math.round(Number(args.amountMajor) * 100)
                     : undefined,
                 category: args.category ? String(args.category) : undefined,
+                accountName: args.accountName ? String(args.accountName) : undefined,
+                date: args.date ? String(args.date) : undefined,
+                notes: args.notes !== undefined ? String(args.notes) : undefined,
               });
               executedSummaries.push(`Updated Finance Record: ${target.title}`);
             }
@@ -1111,22 +1527,28 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
 
         // 17. CREATE GOAL OR HABIT
         else if (name === 'create_goal_or_habit') {
+          const rawRecType = String(args.recordType || 'goal').toLowerCase();
           const recordType: GoalHabitRecord['recordType'] =
-            String(args.recordType) === 'habit' ? 'habit' : 'goal';
+            rawRecType === 'habit' || rawRecType === 'quest' || rawRecType === 'reward'
+              ? (rawRecType as GoalHabitRecord['recordType'])
+              : 'goal';
           const title = String(args.title || 'New Goal');
+          const rawFreq = String(args.frequency || (recordType === 'habit' ? 'daily' : 'once'));
+          const frequency: GoalHabitRecord['frequency'] =
+            rawFreq === 'daily' || rawFreq === 'weekly' || rawFreq === 'once' ? rawFreq : 'once';
 
           await createGoalHabit({
             recordType,
             title,
-            whyReason: String(args.domain || 'Personal growth'),
+            whyReason: String(args.whyReason || args.domain || 'Personal growth'),
             status: 'active',
-            frequency: recordType === 'habit' ? 'daily' : 'once',
-            progressPercent: 0,
+            frequency,
+            progressPercent: Math.min(100, Math.max(0, Number(args.progressPercent ?? 0))),
             streakCount: 0,
             completedToday: false,
             targetDate: args.targetDate ? String(args.targetDate) : todayDate,
-            xpReward: 50,
-            coinCostOrReward: 15,
+            xpReward: Math.max(0, Number(args.xpReward ?? 50)),
+            coinCostOrReward: Math.max(0, Number(args.coinCostOrReward ?? 15)),
           });
           executedSummaries.push(`Created ${recordType}: ${title}`);
         }
@@ -1141,36 +1563,73 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             } else {
               const partial: Partial<GoalHabitRecord> = {};
               if (args.newTitle) partial.title = String(args.newTitle);
-              if (args.currentProgress !== undefined) {
-                partial.progressPercent = Math.min(100, Math.max(0, Number(args.currentProgress)));
+              if (args.whyReason !== undefined) partial.whyReason = String(args.whyReason);
+              const pctVal = args.progressPercent ?? args.currentProgress;
+              if (pctVal !== undefined) {
+                partial.progressPercent = Math.min(100, Math.max(0, Number(pctVal)));
               }
-              if (args.completedToday !== undefined) {
-                partial.completedToday = Boolean(args.completedToday);
+              const doneTodayVal = args.markCompletedToday ?? args.completedToday;
+              if (doneTodayVal !== undefined) {
+                partial.completedToday = Boolean(doneTodayVal);
+              }
+              if (
+                args.status &&
+                ['active', 'completed', 'paused', 'stalled'].includes(String(args.status))
+              ) {
+                partial.status = String(args.status) as GoalHabitRecord['status'];
               }
               await updateGoalHabit(target.id, partial);
-              executedSummaries.push(`Updated ${target.recordType}: ${target.title}`);
+              executedSummaries.push(`Updated ${target.recordType}: ${partial.title || target.title}`);
             }
           }
         }
 
         // 19. SAVE DAILY REVIEW
         else if (name === 'save_daily_review') {
-          const energyRating = Math.min(5, Math.max(1, Number(args.energyRating) || 4));
-          const focusRating = Math.min(5, Math.max(1, Number(args.focusRating) || 4));
-          const energyLevel: DailyReviewRecord['energyLevel'] =
-            energyRating >= 4 ? 'high' : energyRating === 3 ? 'moderate' : 'low';
+          const rawEnergy = String(args.energyLevel || '').toLowerCase();
+          const energyRating = Number(args.energyRating);
+          const energyLevel: DailyReviewRecord['energyLevel'] = ['high', 'moderate', 'low', 'recovering'].includes(rawEnergy)
+            ? (rawEnergy as DailyReviewRecord['energyLevel'])
+            : energyRating >= 4
+            ? 'high'
+            : energyRating === 3
+            ? 'moderate'
+            : energyRating >= 1
+            ? 'low'
+            : 'moderate';
+          const wellbeingScore =
+            args.wellbeingScore !== undefined
+              ? Math.min(100, Math.max(0, Number(args.wellbeingScore)))
+              : Number.isFinite(energyRating)
+              ? energyRating * 20
+              : energyLevel === 'high'
+              ? 85
+              : energyLevel === 'moderate'
+              ? 70
+              : 50;
+          const todayTaskList = tasks.filter((t) => t.dueDate === todayDate);
+          const doneTodayCount = todayTaskList.filter((t) => t.status === 'completed').length;
+          const liveCompletionRate =
+            tasks.length > 0
+              ? Math.round((tasks.filter((t) => t.status === 'completed').length / tasks.length) * 100)
+              : 0;
+          const todayAccuracy =
+            todayTaskList.length > 0
+              ? Math.round((doneTodayCount / todayTaskList.length) * 100)
+              : liveCompletionRate;
+          const focusRating = Number(args.focusRating);
 
           await saveDailyReview({
             date: todayDate,
             energyLevel,
-            commitmentScore: focusRating * 20,
-            completionScore: focusRating * 20,
-            consistencyScore: energyRating * 20,
-            planningAccuracyScore: 85,
-            wellbeingScore: energyRating * 20,
-            wins: String(args.winsSummary || ''),
-            obstacles: String(args.blockersSummary || ''),
-            tomorrowAdjustment: String(args.tomorrowPriority || ''),
+            commitmentScore: Number.isFinite(focusRating) ? focusRating * 20 : todayAccuracy,
+            completionScore: Number.isFinite(focusRating) ? focusRating * 20 : liveCompletionRate,
+            consistencyScore: Math.min(100, (profile?.streakDays ?? 0) * 10),
+            planningAccuracyScore: todayAccuracy,
+            wellbeingScore,
+            wins: String(args.wins || args.winsSummary || ''),
+            obstacles: String(args.obstacles || args.blockersSummary || ''),
+            tomorrowAdjustment: String(args.tomorrowAdjustment || args.tomorrowPriority || ''),
           });
           executedSummaries.push('Saved Daily Review (+30 XP)');
         }
@@ -1181,16 +1640,36 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
           if (args.displayName) partial.displayName = String(args.displayName);
           if (args.city) partial.city = String(args.city);
           if (args.currency) partial.currency = String(args.currency);
-          if (args.dailyCalorieTarget !== undefined) {
-            partial.calorieTarget = Number(args.dailyCalorieTarget);
+          if (args.heightCm !== undefined) partial.heightCm = Number(args.heightCm);
+          if (
+            args.prayerMethod &&
+            ['Egypt', 'MWL', 'Makkah', 'ISNA', 'Karachi', 'Tehran'].includes(
+              String(args.prayerMethod)
+            )
+          ) {
+            partial.prayerMethod = String(args.prayerMethod) as UserProfile['prayerMethod'];
           }
-          if (args.dailyProteinTargetGrams !== undefined) {
-            partial.proteinTargetGrams = Number(args.dailyProteinTargetGrams);
+          const calTarget = args.calorieTarget ?? args.dailyCalorieTarget;
+          if (calTarget !== undefined) {
+            partial.calorieTarget = Number(calTarget);
           }
-          if (args.dailyWaterTargetMl !== undefined) {
-            partial.waterTargetMl = Number(args.dailyWaterTargetMl);
+          const protTarget = args.proteinTargetGrams ?? args.dailyProteinTargetGrams;
+          if (protTarget !== undefined) {
+            partial.proteinTargetGrams = Number(protTarget);
           }
-          await updateProfileSettings(partial);
+          const waterTarget = args.waterTargetMl ?? args.dailyWaterTargetMl;
+          if (waterTarget !== undefined) {
+            partial.waterTargetMl = Number(waterTarget);
+          }
+          if (Object.keys(partial).length > 0) {
+            await updateProfileSettings(partial);
+          }
+          if (args.wakeTime || args.sleepTime) {
+            await updateEnergyProfile({
+              ...(args.wakeTime ? { wakeTime: String(args.wakeTime) } : {}),
+              ...(args.sleepTime ? { sleepTime: String(args.sleepTime) } : {}),
+            });
+          }
           executedSummaries.push('Updated Workspace Settings');
         }
 
@@ -1237,24 +1716,29 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             | ScheduleGenerationResult
             | undefined;
           if (serverProposal && Array.isArray(serverProposal.proposedBlocks)) {
+            latestStagedProposal = serverProposal;
             setScheduleProposal(serverProposal);
             executedSummaries.push(
               `Staged Context-Aware Schedule (${serverProposal.proposedBlocks.length} blocks · ${serverProposal.timezone})`
             );
           } else {
-            const rawEnergy = String(args.energyOverride || '').toLowerCase();
+            const rawEnergy = String(args.todayEnergyOverride || args.energyOverride || '').toLowerCase();
             const energyOverrideByDate: Record<string, EnergyLevel> | undefined =
               rawEnergy === 'high' || rawEnergy === 'medium' || rawEnergy === 'low'
                 ? { [todayDate]: rawEnergy as EnergyLevel }
                 : undefined;
-            const dailyMaxHoursOverride: Record<string, number> | undefined = args.maxAvailableMinutesToday
-              ? { [todayDate]: Math.max(0.5, Number(args.maxAvailableMinutesToday) / 60) }
-              : undefined;
+            const dailyMaxHoursOverride: Record<string, number> | undefined =
+              args.maxStudyHoursToday !== undefined
+                ? { [todayDate]: Math.max(0.5, Number(args.maxStudyHoursToday)) }
+                : args.maxAvailableMinutesToday
+                ? { [todayDate]: Math.max(0.5, Number(args.maxAvailableMinutesToday) / 60) }
+                : undefined;
             const generated = await generateSmartSchedule({
               targetDays: Number(args.targetDays) || 1,
               energyOverrideByDate,
               dailyMaxHoursOverride,
             });
+            latestStagedProposal = generated;
             executedSummaries.push(
               `Staged Context-Aware Schedule (${generated.proposedBlocks.length} blocks · ${generated.timezone})`
             );
@@ -1267,45 +1751,266 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             | ScheduleGenerationResult
             | undefined;
           if (serverProposal && Array.isArray(serverProposal.proposedBlocks)) {
+            latestStagedProposal = serverProposal;
             setScheduleProposal(serverProposal);
             executedSummaries.push(
               `Adapted Schedule (${serverProposal.proposedBlocks.length} blocks · ${serverProposal.timezone})`
             );
           } else {
-            const adapted = await adaptSmartSchedule(String(args.reason || textToSend));
+            const adapted = await adaptSmartSchedule(
+              String(args.reasonOrRequest || args.reason || textToSend)
+            );
+            latestStagedProposal = adapted.scheduleResult;
             executedSummaries.push(
               `Adapted Schedule (${adapted.scheduleResult.proposedBlocks.length} blocks · ${adapted.scheduleResult.timezone})`
             );
           }
         }
 
+        // 24B. APPROVE STAGED SCHEDULE PROPOSAL TO CALENDAR
+        else if (name === 'approve_schedule_proposal') {
+          const proposalToApply = latestStagedProposal || activeScheduleProposal;
+          if (proposalToApply && proposalToApply.proposedBlocks.length > 0) {
+            const approveAll = args.approveAll !== false && !args.blockId && !args.blockTitleMatch;
+            const q = String(args.blockTitleMatch || '').toLowerCase().trim();
+            const targetBlocks = approveAll
+              ? proposalToApply.proposedBlocks.filter((b) => b.status === 'proposed')
+              : proposalToApply.proposedBlocks.filter(
+                  (b) =>
+                    b.status === 'proposed' &&
+                    ((args.blockId && b.id === String(args.blockId)) ||
+                      (q && b.title.toLowerCase().includes(q)))
+                );
+
+            for (const block of targetBlocks) {
+              await createCalendarEvent({
+                title: `${block.title}${block.lectureNumber ? ` (Lec #${block.lectureNumber})` : ''}`,
+                eventType: 'study_block',
+                date: block.dateStr,
+                startTime: block.startTime,
+                endTime: block.endTime,
+                location: `${block.subject} · ${block.energyRequirement.toUpperCase()} Energy`,
+                isProtectedAnchor: false,
+                linkedRecordId: block.sourceId,
+              });
+            }
+            const appliedIds = new Set(targetBlocks.map((b) => b.id));
+            setScheduleProposal({
+              ...proposalToApply,
+              proposedBlocks: proposalToApply.proposedBlocks.map((b) =>
+                appliedIds.has(b.id) ? { ...b, status: 'approved' as const } : b
+              ),
+            });
+            executedSummaries.push(`Applied ${targetBlocks.length} Schedule Block(s) to Calendar`);
+          } else if (args.approveAll !== false) {
+            await approveAllProposedScheduleBlocks();
+            executedSummaries.push('Approved Staged Schedule to Calendar');
+          } else if (args.blockId) {
+            await approveProposedScheduleBlock(String(args.blockId));
+            executedSummaries.push('Approved Schedule Block to Calendar');
+          }
+        }
+
         // 25. SAVE LEARNED MEMORY PREFERENCE
         else if (name === 'save_learned_memory_preference') {
           const ruleText = String(args.ruleText || textToSend);
-          const rawCategory = String(args.category || 'study_preference');
+          const rawCategory = String(args.ruleType || args.category || 'study_preference');
           const ruleType:
             | 'blocked_window'
             | 'energy_override'
             | 'duration_multiplier'
             | 'study_preference'
             | 'university_schedule' =
-            rawCategory === 'blocked_window'
+            rawCategory === 'university_schedule'
+              ? 'university_schedule'
+              : rawCategory === 'blocked_window'
               ? 'blocked_window'
-              : rawCategory === 'duration_adjustment'
+              : rawCategory === 'energy_override'
+              ? 'energy_override'
+              : rawCategory === 'duration_adjustment' || rawCategory === 'duration_multiplier'
               ? 'duration_multiplier'
               : 'study_preference';
+          const isTemp =
+            args.isTemporaryOrUncertain !== undefined
+              ? Boolean(args.isTemporaryOrUncertain)
+              : args.isPermanent === false;
           await addOrUpdateLearnedRule({
             id: `rule_${Date.now()}`,
             ruleText,
             ruleType,
             daysOfWeek: args.dayOfWeek !== undefined ? [Number(args.dayOfWeek)] : undefined,
-            startTime: args.blockedStart ? String(args.blockedStart) : undefined,
-            endTime: args.blockedEnd ? String(args.blockedEnd) : undefined,
-            confirmed: args.isPermanent !== false,
-            isTemporary: args.isPermanent === false,
+            startTime:
+              args.startTime || args.blockedStart
+                ? String(args.startTime || args.blockedStart)
+                : undefined,
+            endTime:
+              args.endTime || args.blockedEnd
+                ? String(args.endTime || args.blockedEnd)
+                : undefined,
+            confirmed: !isTemp,
+            isTemporary: isTemp,
             createdAt: new Date().toISOString(),
           });
           executedSummaries.push(`Saved Memory Rule: "${ruleText}"`);
+        }
+
+        // 26. MANAGE MEMORY & ENERGY PROFILE
+        else if (name === 'manage_memory_and_energy') {
+          const profileUpdates: Record<string, unknown> = {};
+          if (args.wakeTime) profileUpdates.wakeTime = String(args.wakeTime);
+          if (args.sleepTime) profileUpdates.sleepTime = String(args.sleepTime);
+          if (args.peakWindowStart) profileUpdates.peakWindowStart = String(args.peakWindowStart);
+          if (args.peakWindowEnd) profileUpdates.peakWindowEnd = String(args.peakWindowEnd);
+          if (args.dailyMaxStudyHours !== undefined) {
+            profileUpdates.dailyMaxStudyHours = Number(args.dailyMaxStudyHours);
+          }
+          if (args.preferredSessionMinutes !== undefined) {
+            profileUpdates.preferredSessionMinutes = Number(args.preferredSessionMinutes);
+          }
+          if (Object.keys(profileUpdates).length > 0) {
+            await updateEnergyProfile(profileUpdates);
+            executedSummaries.push('Updated Energy & Availability Profile');
+          }
+          if (args.ruleAction) {
+            const q = String(args.ruleTextMatch || '').toLowerCase().trim();
+            const targetRule = persistentMemory.behavioralMemory.learnedRules.find(
+              (r) =>
+                (args.ruleId ? r.id === String(args.ruleId) : false) ||
+                (q ? r.ruleText.toLowerCase().includes(q) : false)
+            );
+            if (targetRule) {
+              if (args.ruleAction === 'confirm') {
+                await confirmLearnedRule(targetRule.id);
+                executedSummaries.push(`Confirmed Rule: "${targetRule.ruleText}"`);
+              } else if (args.ruleAction === 'delete') {
+                await deleteLearnedRule(targetRule.id);
+                executedSummaries.push(`Deleted Rule: "${targetRule.ruleText}"`);
+              }
+            }
+          }
+        }
+
+        // 27. CONTROL POMODORO TIMER
+        else if (name === 'control_pomodoro_timer') {
+          const action = String(args.action || 'start');
+          const cfgPartial: Partial<typeof pomodoroState> = {};
+          if (args.focusMinutes !== undefined) {
+            cfgPartial.focusMinutesPreset = Math.max(5, Math.min(180, Number(args.focusMinutes)));
+          }
+          if (args.shortBreakMinutes !== undefined) {
+            cfgPartial.shortBreakMinutesPreset = Math.max(
+              1,
+              Math.min(45, Number(args.shortBreakMinutes))
+            );
+          }
+          if (args.longBreakMinutes !== undefined) {
+            cfgPartial.longBreakMinutesPreset = Math.max(
+              5,
+              Math.min(60, Number(args.longBreakMinutes))
+            );
+          }
+          const validCats: PomodoroCategory[] = [
+            'Deep Study',
+            'Active Recall',
+            'Lecture Review',
+            'Exam Practice',
+            'Problem Solving',
+            'Reading & Notes',
+          ];
+          if (args.category && validCats.includes(String(args.category) as PomodoroCategory)) {
+            cfgPartial.category = String(args.category) as PomodoroCategory;
+          }
+          if (Object.keys(cfgPartial).length > 0) {
+            updatePomodoroConfig(cfgPartial);
+          }
+          if (
+            args.mode &&
+            ['focus', 'short_break', 'long_break'].includes(String(args.mode)) &&
+            action === 'switch_mode'
+          ) {
+            switchPomodoroMode(String(args.mode) as PomodoroMode);
+          }
+
+          if (action === 'start') {
+            if (
+              args.mode &&
+              ['focus', 'short_break', 'long_break'].includes(String(args.mode))
+            ) {
+              switchPomodoroMode(String(args.mode) as PomodoroMode);
+            }
+            startPomodoro();
+            executedSummaries.push('Started Pomodoro Timer');
+          } else if (action === 'pause') {
+            pausePomodoro();
+            executedSummaries.push('Paused Pomodoro Timer');
+          } else if (action === 'reset') {
+            resetPomodoro();
+            executedSummaries.push('Reset Pomodoro Timer');
+          } else if (action === 'switch_mode') {
+            executedSummaries.push(`Switched Pomodoro Mode (${args.mode || 'focus'})`);
+          } else if (action === 'configure') {
+            executedSummaries.push('Updated Pomodoro Durations');
+          } else if (action === 'complete_session') {
+            await completePomodoroSession(
+              args.focusMinutes !== undefined ? Number(args.focusMinutes) : undefined,
+              args.notes ? String(args.notes) : undefined
+            );
+            executedSummaries.push('Completed & Logged Pomodoro Session');
+          }
+        }
+
+        // 28. MANAGE RPG GAMIFICATION
+        else if (name === 'manage_rpg_gamification') {
+          const action = String(args.action || '');
+          const q = String(args.idOrTitleMatch || '').toLowerCase().trim();
+          if (action === 'claim_mission') {
+            const m =
+              rpgMissions.find((x) => x.id === String(args.idOrTitleMatch)) ||
+              rpgMissions.find(
+                (x) =>
+                  q &&
+                  x.title.toLowerCase().includes(q) &&
+                  x.currentValue >= x.targetValue &&
+                  !x.claimed
+              ) ||
+              rpgMissions.find((x) => x.currentValue >= x.targetValue && !x.claimed);
+            if (m) {
+              const ok = await claimRpgMissionReward(m.id);
+              if (ok) executedSummaries.push(`Claimed Mission: ${m.title}`);
+            }
+          } else if (action === 'claim_achievement') {
+            const a =
+              rpgAchievements.find((x) => x.id === String(args.idOrTitleMatch)) ||
+              rpgAchievements.find(
+                (x) => q && x.title.toLowerCase().includes(q) && x.unlocked && !x.claimed
+              ) ||
+              rpgAchievements.find((x) => x.unlocked && !x.claimed);
+            if (a) {
+              const ok = await claimRpgAchievementReward(a.id);
+              if (ok) executedSummaries.push(`Claimed Achievement: ${a.title}`);
+            }
+          } else if (action === 'purchase_item') {
+            const item =
+              RPG_SHOP_ITEMS.find((i) => i.id === String(args.idOrTitleMatch)) ||
+              RPG_SHOP_ITEMS.find((i) => i.name.toLowerCase().includes(q));
+            if (item) {
+              const resPurchase = await purchaseRpgShopItem(item.id);
+              executedSummaries.push(
+                resPurchase.ok ? `Purchased: ${item.name}` : resPurchase.message
+              );
+            }
+          } else if (action === 'equip_item') {
+            const item =
+              RPG_SHOP_ITEMS.find((i) => i.id === String(args.idOrTitleMatch)) ||
+              RPG_SHOP_ITEMS.find((i) => i.name.toLowerCase().includes(q));
+            if (item) {
+              await equipRpgItem(item.id);
+              executedSummaries.push(`Equipped: ${item.name}`);
+            }
+          } else if (action === 'generate_missions') {
+            const generatedMissions = await generateAiPersonalizedMissions();
+            executedSummaries.push(`Generated ${generatedMissions.length} AI RPG Missions`);
+          }
         }
       }
 
@@ -1390,7 +2095,7 @@ export const SpoonFeederPanel: React.FC<SpoonFeederPanelProps> = ({
             </button>
             <span className="px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
               Memory: <strong className="text-[#9BB9A2]">{turnCount} turns</strong> ·{' '}
-              <strong className="text-[#6EBF8B]">20 Workspace Tools Active</strong>
+              <strong className="text-[#6EBF8B]">30 Workspace Tools Active</strong>
             </span>
           </div>
         </div>

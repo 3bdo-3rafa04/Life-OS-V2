@@ -4,6 +4,7 @@ import { useAppearance } from '../context/AppearanceContext.tsx';
 import { NavDestination } from '../types.ts';
 import { SmartSchedulerPanel } from './SmartSchedulerPanel.tsx';
 import { PixelAvatarSprite } from './PixelStudyRoomCanvas.tsx';
+import { addDaysToDateStr } from '../services/schedulingEngine.ts';
 import {
   Check,
   Sparkles,
@@ -221,19 +222,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [currentTimeStr]);
 
   const formattedDateLabel = useMemo(() => {
-    return new Date().toLocaleDateString('en-GB', {
+    return new Date(`${todayDate}T12:00:00Z`).toLocaleDateString('en-GB', {
+      timeZone: 'UTC',
       weekday: 'long',
       day: 'numeric',
       month: 'long',
     });
-  }, []);
+  }, [todayDate]);
 
   // 1. Tasks & Priorities
   const totalTasksCount = tasks.length;
   const completedTasksCount = tasks.filter((t) => t.status === 'completed').length;
   const openTasks = tasks.filter((t) => t.status !== 'completed');
   const completionPct =
-    totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 58;
+    totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0;
 
   // 2. Study & Exams
   const dueRevisions = studyItems.filter(
@@ -255,21 +257,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [nextExam, todayDate]);
 
   const studyProgressPct = useMemo(() => {
-    if (studyModules.length === 0) return 40;
+    if (studyModules.length === 0 && studyItems.length === 0) return 0;
     const totalLecs = studyModules.reduce((acc, m) => acc + (m.totalLectures || 0), 0);
     const doneLecs = studyModules.reduce((acc, m) => acc + (m.completedLectures || 0), 0);
-    if (totalLecs === 0) return 40;
-    return Math.round((doneLecs / totalLecs) * 100);
-  }, [studyModules]);
+    if (totalLecs > 0) {
+      return Math.min(100, Math.round((doneLecs / totalLecs) * 100));
+    }
+    if (studyItems.length > 0) {
+      const doneItems = studyItems.filter((s) => s.status !== 'unstudied').length;
+      return Math.round((doneItems / studyItems.length) * 100);
+    }
+    return 0;
+  }, [studyModules, studyItems]);
 
   // 3. Habits & Goals
   const habits = goalsHabits.filter((g) => g.recordType === 'habit');
   const habitsDone = habits.filter((h) => h.completedToday).length;
   const habitsTotal = habits.length;
   const habitsPct =
-    habitsTotal > 0 ? Math.round((habitsDone / habitsTotal) * 100) : 75;
+    habitsTotal > 0 ? Math.round((habitsDone / habitsTotal) * 100) : 0;
 
-  // 4. Focus Progress
+  // 4. Focus Progress (relative to 120m daily goal)
   const todayFocusSessions = pomodoroSessions.filter(
     (s) => s.date === todayDate && s.mode === 'focus'
   );
@@ -277,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     (acc, s) => acc + s.durationMinutes,
     0
   );
-  const focusPct = Math.min(100, Math.round((todayFocusMinutes / 120) * 100)) || 33;
+  const focusPct = Math.min(100, Math.round((todayFocusMinutes / 120) * 100));
 
   // 5. Health & Anthropometrics
   const measurements = useMemo(
@@ -374,10 +382,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Daily briefing request failed (${res.status})`);
+      }
       setBriefingText(data.briefing || '');
-    } catch {
+    } catch (err) {
       setBriefingText(
-        `You have ${openTasks.length} open tasks and ${dueRevisions.length} due revisions today.`
+        err instanceof Error
+          ? `AI Briefing unavailable: ${err.message}`
+          : 'Unable to reach AI Daily Briefing service.'
       );
     } finally {
       setLoadingBriefing(false);
@@ -405,13 +418,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     let sumHours = 0;
     let sumPlanned = 0;
-    const numDays = chartRange === 'today' ? 1 : chartRange === '30d' ? 14 : 7;
+    const numDays = chartRange === 'today' ? 1 : chartRange === '30d' ? 30 : 7;
 
     for (let i = numDays - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const iso = d.toISOString().split('T')[0];
-      const dayLabel = chartRange === '30d' ? iso.slice(5) : dayNames[d.getDay()];
+      const iso = addDaysToDateStr(todayDate, -i);
+      const dayOfWeek = new Date(`${iso}T12:00:00Z`).getUTCDay();
+      const dayLabel = chartRange === '30d' ? iso.slice(5) : dayNames[dayOfWeek];
 
       const dayPomodoros = pomodoroSessions.filter(
         (s) => s.date === iso && s.mode === 'focus'
@@ -878,55 +890,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   );
                 })
               ) : (
-                /* When no calendar events are saved yet, show adaptive preview from real tasks/study items */
-                <>
-                  <div className="flex items-stretch gap-2.5">
-                    <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
-                      Now
-                    </span>
-                    <div
-                      onClick={() => onNavigate('planner')}
-                      className="flex-1 p-3.5 rounded-xl bg-[#315C4C] text-white cursor-pointer"
-                    >
-                      <p className="text-xs font-bold truncate">
-                        {openTasks[0]?.title ||
-                          studyItems[0]?.title ||
-                          'Peak Focus Study Block'}
-                      </p>
-                      <p className="text-[11px] text-[#DCE8DC] mt-0.5">
-                        Hard · peak focus window
-                      </p>
-                    </div>
-                  </div>
-
-                  {openTasks[1] && (
-                    <div className="flex items-stretch gap-2.5">
-                      <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
-                        +60m
-                      </span>
-                      <div
-                        onClick={() => onNavigate('planner')}
-                        className="flex-1 p-3 rounded-xl bg-[#DCE8DC] text-[#203F35] cursor-pointer"
-                      >
-                        <p className="text-xs font-bold truncate">{openTasks[1].title}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-stretch gap-2.5">
-                    <span className="text-[11px] font-mono text-[var(--text-muted)] w-12 pt-2 shrink-0">
-                      +2h
-                    </span>
-                    <div
-                      onClick={() => onNavigate('study')}
-                      className="flex-1 p-3 rounded-xl bg-[#F3E3B8] text-[#5C4512] cursor-pointer"
-                    >
-                      <p className="text-xs font-bold truncate">
-                        {dueRevisions[0]?.title || 'Active Recall & Revision'}
-                      </p>
-                    </div>
-                  </div>
-                </>
+                <div className="py-8 px-4 rounded-xl border border-dashed border-[var(--border-subtle)] text-center space-y-2.5">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    No blocks scheduled on your calendar for {todayDate}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleOpenPlanMyDay}
+                    className="px-3.5 py-1.5 rounded-full bg-[#315C4C] text-white text-xs font-semibold hover:bg-[#203F35] transition-colors"
+                  >
+                    Generate schedule from tasks
+                  </button>
+                </div>
               )}
 
               {/* Buffer Block (Diagonal Stripes from Page 3) */}

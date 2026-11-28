@@ -1,4 +1,4 @@
-// Web Audio API spatial & tactile UI sound synthesizer
+// Web Audio API spatial & tactile UI sound synthesizer + reactive animation event bus
 // Zero external audio asset dependencies, instant playback, respects mute & volume settings.
 
 export type SoundEffectType =
@@ -11,11 +11,27 @@ export type SoundEffectType =
   | 'hover'
   | 'alert';
 
+export interface SoundEventPayload {
+  id: number;
+  type: SoundEffectType;
+  timestamp: number;
+  x?: number;
+  y?: number;
+  intensity: number; // 0.2 - 1.0
+  isChord: boolean;
+}
+
+type SoundListener = (event: SoundEventPayload) => void;
+
 class LifeOSSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
   private volume = 0.45;
   private lastHoverAt = 0;
+  private lastPlayedAt = 0;
+  private lastOrigin: { x: number; y: number; at: number } | null = null;
+  private eventSeq = 1;
+  private listeners = new Set<SoundListener>();
 
   constructor() {
     try {
@@ -31,6 +47,51 @@ class LifeOSSoundEngine {
     } catch {
       // ignore storage errors
     }
+  }
+
+  public subscribe(listener: SoundListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public setLastPointerOrigin(x: number, y: number): void {
+    this.lastOrigin = { x, y, at: performance.now() };
+  }
+
+  public getLastPlayedAgeMs(): number {
+    return performance.now() - this.lastPlayedAt;
+  }
+
+  private emit(
+    type: SoundEffectType,
+    intensity: number,
+    isChord: boolean,
+    explicitX?: number,
+    explicitY?: number
+  ): void {
+    const nowPerf = performance.now();
+    const useOrigin =
+      this.lastOrigin && nowPerf - this.lastOrigin.at < 260 ? this.lastOrigin : null;
+
+    const payload: SoundEventPayload = {
+      id: this.eventSeq++,
+      type,
+      timestamp: nowPerf,
+      x: explicitX ?? useOrigin?.x,
+      y: explicitY ?? useOrigin?.y,
+      intensity,
+      isChord,
+    };
+
+    this.listeners.forEach((fn) => {
+      try {
+        fn(payload);
+      } catch {
+        // ignore listener errors
+      }
+    });
   }
 
   private getContext(): AudioContext | null {
@@ -75,15 +136,36 @@ class LifeOSSoundEngine {
     }
   }
 
-  public play(type: SoundEffectType): void {
+  public play(type: SoundEffectType, explicitX?: number, explicitY?: number): void {
     if (!this.enabled || this.volume <= 0.01) return;
 
+    const nowPerf = performance.now();
     // Rate-limit hover sounds so scrubbing charts sounds crisp, never noisy
     if (type === 'hover') {
-      const nowMs = performance.now();
-      if (nowMs - this.lastHoverAt < 55) return;
-      this.lastHoverAt = nowMs;
+      if (nowPerf - this.lastHoverAt < 55) return;
+      this.lastHoverAt = nowPerf;
+    } else {
+      this.lastPlayedAt = nowPerf;
     }
+
+    // Emit visual sound animation event immediately
+    const intensityMap: Record<SoundEffectType, number> = {
+      click: 0.55,
+      toggleOn: 0.72,
+      toggleOff: 0.6,
+      dialTick: 0.45,
+      navigate: 0.78,
+      success: 1.0,
+      hover: 0.25,
+      alert: 0.92,
+    };
+    this.emit(
+      type,
+      intensityMap[type],
+      type === 'success' || type === 'alert',
+      explicitX,
+      explicitY
+    );
 
     const ctx = this.getContext();
     if (!ctx) return;
@@ -93,7 +175,6 @@ class LifeOSSoundEngine {
 
     switch (type) {
       case 'click': {
-        // Soft glass tactile tap
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -112,7 +193,6 @@ class LifeOSSoundEngine {
       }
 
       case 'toggleOn': {
-        // Crisp upward switch snap
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
@@ -131,7 +211,6 @@ class LifeOSSoundEngine {
       }
 
       case 'toggleOff': {
-        // Soft downward switch snap
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
@@ -150,7 +229,6 @@ class LifeOSSoundEngine {
       }
 
       case 'dialTick': {
-        // Micro-detent rotary dial click
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -169,7 +247,6 @@ class LifeOSSoundEngine {
       }
 
       case 'hover': {
-        // Subtle feather tick for chart bars
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -188,7 +265,6 @@ class LifeOSSoundEngine {
       }
 
       case 'navigate': {
-        // Smooth spatial transition chime
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -207,7 +283,6 @@ class LifeOSSoundEngine {
       }
 
       case 'success': {
-        // Warm harmonic chord arpeggio (C5 -> E5 -> G5)
         const notes = [523.25, 659.25, 783.99];
         notes.forEach((freq, idx) => {
           const start = now + idx * 0.055;
@@ -254,6 +329,6 @@ class LifeOSSoundEngine {
 
 export const soundEngine = new LifeOSSoundEngine();
 
-export const playUiSound = (type: SoundEffectType) => {
-  soundEngine.play(type);
+export const playUiSound = (type: SoundEffectType, x?: number, y?: number) => {
+  soundEngine.play(type, x, y);
 };

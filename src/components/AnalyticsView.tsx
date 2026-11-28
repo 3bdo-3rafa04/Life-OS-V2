@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useLifeOS } from '../context/LifeOSContext';
+import { addDaysToDateStr } from '../services/schedulingEngine';
 
 export const AnalyticsView: React.FC = () => {
   const {
@@ -12,6 +13,7 @@ export const AnalyticsView: React.FC = () => {
     dailyReviews,
     pomodoroSessions,
     pomodoroState,
+    todayDate,
     saveDailyReview,
   } = useLifeOS();
 
@@ -24,7 +26,7 @@ export const AnalyticsView: React.FC = () => {
   );
 
   // Daily Review Form State
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayDate;
   const existingTodayReview = dailyReviews.find((r) => r.date === todayStr);
 
   const [wins, setWins] = useState(existingTodayReview?.wins ?? '');
@@ -73,10 +75,11 @@ export const AnalyticsView: React.FC = () => {
     }[] = [];
 
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
-      const label = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const dateStr = addDaysToDateStr(todayStr, -i);
+      const label = new Date(`${dateStr}T12:00:00Z`).toLocaleDateString('en-US', {
+        weekday: 'short',
+        timeZone: 'UTC',
+      });
 
       const dayTasks = tasks.filter((t) => t.dueDate.startsWith(dateStr));
       const dayDone = dayTasks.filter((t) => t.status === 'completed');
@@ -118,28 +121,32 @@ export const AnalyticsView: React.FC = () => {
   const last28Days = useMemo(() => {
     const cells: { dateStr: string; count: number }[] = [];
     for (let i = 27; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = addDaysToDateStr(todayStr, -i);
       const count =
         tasks.filter((t) => t.status === 'completed' && t.dueDate.startsWith(dateStr)).length +
         healthLogs.filter((h) => h.date.startsWith(dateStr)).length +
+        pomodoroSessions.filter((s) => s.date === dateStr && s.mode === 'focus').length +
+        studyItems.filter((s) => s.lastStudiedDate === dateStr).length +
         dailyReviews.filter((r) => r.date === dateStr).length;
       cells.push({ dateStr, count });
     }
     return cells;
-  }, [tasks, healthLogs, dailyReviews]);
+  }, [tasks, healthLogs, dailyReviews, pomodoroSessions, studyItems, todayStr]);
 
   const handleSaveReview = async (e: React.FormEvent) => {
     e.preventDefault();
+    const todayTasks = tasks.filter((t) => t.dueDate.startsWith(todayStr));
+    const todayDoneCount = todayTasks.filter((t) => t.status === 'completed').length;
+    const dynamicPlanningAccuracy =
+      todayTasks.length > 0 ? Math.round((todayDoneCount / todayTasks.length) * 100) : completionRate;
     await saveDailyReview({
       date: todayStr,
       energyLevel,
       commitmentScore: completionRate,
       completionScore: completionRate,
-      consistencyScore: Math.min(100, (profile?.streakDays ?? 1) * 10),
-      planningAccuracyScore: 85,
-      wellbeingScore: Math.min(100, Math.max(0, Number(wellbeingScore) || 85)),
+      consistencyScore: Math.min(100, (profile?.streakDays ?? 0) * 10),
+      planningAccuracyScore: dynamicPlanningAccuracy,
+      wellbeingScore: Math.min(100, Math.max(0, Number(wellbeingScore) || 0)),
       wins: wins.trim() || 'Completed daily review',
       obstacles: obstacles.trim() || 'None logged',
       tomorrowAdjustment: tomorrowAdjustment.trim() || 'Maintain schedule blocks',
@@ -238,7 +245,7 @@ export const AnalyticsView: React.FC = () => {
         <div className="bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-2xl p-5">
           <p className="text-xs text-[var(--text-muted)]">Total Logged Expenses</p>
           <div className="text-3xl font-bold mt-2">
-            {profile?.currency || 'USD'} {totalExpensesMajor.toLocaleString()}
+            {profile?.currency || 'EGP'} {totalExpensesMajor.toLocaleString()}
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
             {financeRecords.length} total finance records
@@ -284,12 +291,12 @@ export const AnalyticsView: React.FC = () => {
                     <div className="w-full flex items-end justify-center gap-1.5 h-32">
                       <div
                         className="w-3 rounded-t bg-[var(--bg-secondary)] transition-all"
-                        style={{ height: `${Math.max(6, plannedH)}%` }}
+                        style={{ height: `${plannedH}%` }}
                         title={`Planned: ${d.plannedHrs}h`}
                       />
                       <div
                         className="w-3 rounded-t bg-[#9BB9A2] transition-all"
-                        style={{ height: `${Math.max(6, completedH)}%` }}
+                        style={{ height: `${completedH}%` }}
                         title={`Completed: ${d.completedHrs}h`}
                       />
                     </div>

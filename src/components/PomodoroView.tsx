@@ -5,7 +5,10 @@ import {
   StudyEnvironmentMode,
   AmbientSoundType,
 } from '../services/rpgGamificationEngine.ts';
+import { addDaysToDateStr } from '../services/schedulingEngine.ts';
 import { PixelStudyRoomCanvas } from './PixelStudyRoomCanvas.tsx';
+import { useAppearance } from '../context/AppearanceContext.tsx';
+import { ReactiveSoundVisualizer } from './SoundAnimationsLayer.tsx';
 import {
   Play,
   Pause,
@@ -94,6 +97,7 @@ export const PomodoroView: React.FC = () => {
     studyItems,
     tasks,
     todayDate,
+    timezone,
     pomodoroState,
     pomodoroSessions,
     togglePomodoro,
@@ -108,6 +112,7 @@ export const PomodoroView: React.FC = () => {
     setRpgAmbientSound,
     openRpgWorld,
   } = useLifeOS();
+  const { playSound } = useAppearance();
 
   const [sessionNotes, setSessionNotes] = useState('');
   const [manualMinutes, setManualMinutes] = useState(25);
@@ -180,10 +185,8 @@ export const PomodoroView: React.FC = () => {
     let sumMins = 0;
 
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const iso = d.toISOString().split('T')[0];
-      const dayLabel = dayNames[d.getDay()];
+      const iso = addDaysToDateStr(todayDate, -i);
+      const dayLabel = dayNames[new Date(`${iso}T12:00:00Z`).getUTCDay()];
 
       const dayRecs = pomodoroSessions.filter(
         (s) => s.date === iso && s.mode === 'focus'
@@ -217,6 +220,39 @@ export const PomodoroView: React.FC = () => {
 
     return { weekChartData: arr, weekTotalMinutes: sumMins };
   }, [pomodoroSessions, todayDate, liveActiveMinutes]);
+
+  // Productive hours distribution computed strictly from real focus session timestamps
+  const productiveHoursData = useMemo(() => {
+    const hourBuckets: Record<number, number> = {};
+    for (let h = 7; h <= 20; h++) hourBuckets[h] = 0;
+
+    for (const s of pomodoroSessions) {
+      if (s.mode !== 'focus' || !s.completedAt) continue;
+      try {
+        const hourStr = new Intl.DateTimeFormat('en-US', {
+          timeZone: timezone || 'Africa/Cairo',
+          hour: 'numeric',
+          hour12: false,
+        }).format(new Date(s.completedAt));
+        const hr = parseInt(hourStr, 10) % 24;
+        if (hr >= 7 && hr <= 20) {
+          hourBuckets[hr] += s.durationMinutes || 0;
+        }
+      } catch {
+        // skip invalid timestamp
+      }
+    }
+
+    const maxMins = Math.max(0, ...Object.values(hourBuckets));
+    return Array.from({ length: 14 }, (_, idx) => {
+      const hr = 7 + idx;
+      const mins = hourBuckets[hr] || 0;
+      const label = hr === 12 ? '12p' : hr > 12 ? `${hr - 12}p` : `${hr}a`;
+      const pct = maxMins > 0 ? Math.round((mins / maxMins) * 100) : 0;
+      const peak = maxMins > 0 && mins >= maxMins * 0.7;
+      return { label, mins, pct, peak };
+    });
+  }, [pomodoroSessions, timezone]);
 
   // Category breakdown
   const categoryBreakdown = useMemo(() => {
@@ -260,6 +296,7 @@ export const PomodoroView: React.FC = () => {
   const handleManualLogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await completePomodoroSession(manualMinutes, sessionNotes);
+    playSound('success');
     setCompletionBanner(
       `Pomodoro Complete! Awarded +${manualMinutes * 2} XP & +${Math.max(
         8,
@@ -277,6 +314,7 @@ export const PomodoroView: React.FC = () => {
         ? Math.round(pomodoroState.elapsedFocusSeconds / 60)
         : pomodoroState.focusMinutesPreset;
     await completePomodoroSession(undefined, sessionNotes);
+    playSound('success');
     setCompletionBanner(
       `Session Complete! Earned +${mins * 2} XP & +${Math.max(
         8,
@@ -284,6 +322,11 @@ export const PomodoroView: React.FC = () => {
       )} Life Coins! Related Daily & Weekly Missions updated.`
     );
     setTimeout(() => setCompletionBanner(null), 5000);
+  };
+
+  const handleToggleTimerWithSound = () => {
+    playSound(pomodoroState.running ? 'toggleOff' : 'toggleOn');
+    togglePomodoro();
   };
 
   const handleSelectWorkStyle = (style: 'study' | 'deep_work') => {
@@ -606,9 +649,11 @@ export const PomodoroView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  setRpgAmbientSound(rpgState.activeAmbientSound === 'rain' ? 'off' : 'rain')
-                }
+                onClick={() => {
+                  const next = rpgState.activeAmbientSound === 'rain' ? 'off' : 'rain';
+                  playSound(next === 'off' ? 'toggleOff' : 'toggleOn');
+                  setRpgAmbientSound(next);
+                }}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md transition-colors ${
                   rpgState.activeAmbientSound === 'rain'
                     ? 'bg-[#315C4C] text-white'
@@ -619,11 +664,12 @@ export const PomodoroView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setRpgAmbientSound(
-                    rpgState.activeAmbientSound === 'night_wind' ? 'off' : 'night_wind'
-                  )
-                }
+                onClick={() => {
+                  const next =
+                    rpgState.activeAmbientSound === 'night_wind' ? 'off' : 'night_wind';
+                  playSound(next === 'off' ? 'toggleOff' : 'toggleOn');
+                  setRpgAmbientSound(next);
+                }}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md transition-colors ${
                   rpgState.activeAmbientSound === 'night_wind'
                     ? 'bg-[#315C4C] text-white'
@@ -685,7 +731,7 @@ export const PomodoroView: React.FC = () => {
             <div className="flex items-center gap-4">
               <button
                 type="button"
-                onClick={togglePomodoro}
+                onClick={handleToggleTimerWithSound}
                 className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
                 title={pomodoroState.running ? 'Pause' : 'Start'}
               >
@@ -705,12 +751,25 @@ export const PomodoroView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={resetPomodoro}
+                onClick={() => {
+                  playSound('dialTick');
+                  resetPomodoro();
+                }}
                 className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
                 title="Reset Timer"
               >
                 <RotateCcw className="w-5 h-5" />
               </button>
+            </div>
+
+            <div className="w-full max-w-sm mt-6">
+              <ReactiveSoundVisualizer
+                variant="studio"
+                activeAmbient={
+                  pomodoroState.running || rpgState.activeAmbientSound !== 'off'
+                }
+                label="Focus Room Audio Wave"
+              />
             </div>
           </div>
 
@@ -838,14 +897,17 @@ export const PomodoroView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => adjustRemainingMinutes(-5)}
+              onClick={() => {
+                playSound('dialTick');
+                adjustRemainingMinutes(-5);
+              }}
               className="px-2.5 py-1.5 rounded-lg bg-[#1E353F] text-xs font-mono text-[#E8DDC8]"
             >
               -5m
             </button>
             <button
               type="button"
-              onClick={togglePomodoro}
+              onClick={handleToggleTimerWithSound}
               className="px-5 py-2 rounded-xl bg-[#D7B779] text-[#172A32] font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow"
             >
               {pomodoroState.running ? (
@@ -860,7 +922,10 @@ export const PomodoroView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => adjustRemainingMinutes(5)}
+              onClick={() => {
+                playSound('dialTick');
+                adjustRemainingMinutes(5);
+              }}
               className="px-2.5 py-1.5 rounded-lg bg-[#1E353F] text-xs font-mono text-[#E8DDC8]"
             >
               +5m
@@ -877,6 +942,14 @@ export const PomodoroView: React.FC = () => {
             )}
           </div>
         </div>
+
+        <ReactiveSoundVisualizer
+          variant="studio"
+          activeAmbient={
+            pomodoroState.running || rpgState.activeAmbientSound !== 'off'
+          }
+          label="Ambient & Tactile Audio Wave"
+        />
       </div>
 
       {/* 4 KPI Cards */}
@@ -1026,7 +1099,10 @@ export const PomodoroView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
               <button
                 type="button"
-                onClick={() => adjustRemainingMinutes(-5)}
+                onClick={() => {
+                  playSound('dialTick');
+                  adjustRemainingMinutes(-5);
+                }}
                 className="px-3 py-2 rounded-xl bg-[#2C3932] hover:bg-[#35453C] text-xs font-mono text-[#9AA79E] hover:text-[#E8EDE8]"
                 title="Subtract 5 minutes"
               >
@@ -1035,7 +1111,7 @@ export const PomodoroView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={togglePomodoro}
+                onClick={handleToggleTimerWithSound}
                 className="px-7 py-3 rounded-2xl bg-[#9BB9A2] hover:bg-[#a9c5b0] text-[#171E1B] font-bold text-sm flex items-center gap-2 shadow-lg transition-transform active:scale-95"
               >
                 {pomodoroState.running ? (
@@ -1052,7 +1128,10 @@ export const PomodoroView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => adjustRemainingMinutes(5)}
+                onClick={() => {
+                  playSound('dialTick');
+                  adjustRemainingMinutes(5);
+                }}
                 className="px-3 py-2 rounded-xl bg-[#2C3932] hover:bg-[#35453C] text-xs font-mono text-[#9AA79E] hover:text-[#E8EDE8]"
                 title="Add 5 minutes"
               >
@@ -1061,7 +1140,10 @@ export const PomodoroView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={resetPomodoro}
+                onClick={() => {
+                  playSound('dialTick');
+                  resetPomodoro();
+                }}
                 className="p-2.5 rounded-xl bg-[#2C3932] hover:bg-[#35453C] text-[#9AA79E] hover:text-[#E8EDE8]"
                 title="Reset timer"
               >
@@ -1515,26 +1597,19 @@ export const PomodoroView: React.FC = () => {
         <div className="lg:col-span-7 sage-card p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#E8EDE8]">Most productive hours</h3>
-            <span className="text-xs text-[#9AA79E]">7am — 8pm peak distribution</span>
+            <span className="text-xs text-[#9AA79E]">
+              {productiveHoursData.some((h) => h.mins > 0)
+                ? '7am — 8pm logged focus distribution'
+                : 'No completed focus hours logged yet'}
+            </span>
           </div>
           <div className="grid grid-cols-14 gap-1.5 items-end h-28 pt-2">
-            {[
-              { label: '7a', pct: 35, peak: false },
-              { label: '8a', pct: 65, peak: true },
-              { label: '9a', pct: 95, peak: true },
-              { label: '10a', pct: 100, peak: true },
-              { label: '11a', pct: 80, peak: true },
-              { label: '12p', pct: 45, peak: false },
-              { label: '1p', pct: 30, peak: false },
-              { label: '2p', pct: 40, peak: false },
-              { label: '3p', pct: 55, peak: false },
-              { label: '4p', pct: 75, peak: true },
-              { label: '5p', pct: 85, peak: true },
-              { label: '6p', pct: 60, peak: false },
-              { label: '7p', pct: 40, peak: false },
-              { label: '8p', pct: 25, peak: false },
-            ].map((hr) => (
-              <div key={hr.label} className="flex flex-col items-center gap-1">
+            {productiveHoursData.map((hr) => (
+              <div
+                key={hr.label}
+                className="flex flex-col items-center gap-1"
+                title={`${hr.label}: ${hr.mins} min focused`}
+              >
                 <div className="w-full h-20 rounded-md bg-[#2C3932]/40 flex items-end overflow-hidden">
                   <div
                     className={`w-full rounded-md ${

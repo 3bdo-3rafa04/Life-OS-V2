@@ -8,6 +8,7 @@ import {
   RoundnessLevel,
 } from '../context/AppearanceContext';
 import { UserProfile } from '../types';
+import { ReactiveSoundVisualizer } from './SoundAnimationsLayer';
 import { Trash2, Download, Upload, Check, Volume2, Sun, Moon, Monitor, Gamepad2 } from 'lucide-react';
 
 interface SettingsViewProps {
@@ -630,6 +631,10 @@ export const SettingsView: React.FC<SettingsViewProps> = () => {
                       </button>
                     ))}
                   </div>
+                  <ReactiveSoundVisualizer
+                    variant="studio"
+                    label="Acoustic Wave Visualizer"
+                  />
                 </div>
               )}
 

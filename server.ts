@@ -24,7 +24,26 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const assertGeminiConfigured = () => {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    const err: any = new Error('GEMINI_API_KEY is not configured on the server.');
+    err.status = 500;
+    throw err;
+  }
+};
+
+const sendAiErrorResponse = (res: express.Response, error: any, fallbackMsg: string) => {
+  const status =
+    typeof error?.status === 'number' && error.status >= 400 && error.status < 600
+      ? error.status
+      : 502;
+  const message = error?.message || fallbackMsg;
+  console.error('Gemini API error:', status, message);
+  return res.status(status).json({ error: message });
+};
+
 const getAiClient = () => {
+  assertGeminiConfigured();
   return new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
     httpOptions: {
@@ -126,17 +145,22 @@ const spoonFeederTools: FunctionDeclaration[] = [
   },
   {
     name: 'update_calendar_event',
-    description: 'Edit or reschedule an existing calendar event by eventId or titleMatch.',
+    description: 'Edit or reschedule an existing calendar event by eventId or titleMatch (including exams, lectures, workouts, or study blocks).',
     parameters: {
       type: Type.OBJECT,
       properties: {
         eventId: { type: Type.STRING },
         titleMatch: { type: Type.STRING },
         newTitle: { type: Type.STRING },
+        eventType: {
+          type: Type.STRING,
+          description: 'study_block, lecture, workout, fixed, routine, exam, or prayer',
+        },
         date: { type: Type.STRING, description: 'New YYYY-MM-DD date' },
         startTime: { type: Type.STRING, description: 'New HH:MM start time' },
         endTime: { type: Type.STRING, description: 'New HH:MM end time' },
         location: { type: Type.STRING },
+        isProtectedAnchor: { type: Type.BOOLEAN },
       },
     },
   },
@@ -164,8 +188,71 @@ const spoonFeederTools: FunctionDeclaration[] = [
         term: { type: Type.STRING, description: 'Academic term' },
         examDate: { type: Type.STRING, description: 'YYYY-MM-DD exam date' },
         totalLectures: { type: Type.INTEGER, description: 'Total planned lectures' },
+        targetGrade: { type: Type.STRING, description: 'Optional target grade e.g. A+' },
       },
       required: ['code', 'title'],
+    },
+  },
+  {
+    name: 'update_study_module',
+    description:
+      'Edit an existing Study Module by moduleId or codeOrTitleMatch (e.g. change examDate, code, title, term, totalLectures, completedLectures, or targetGrade). Optionally syncs the linked Calendar exam event date automatically.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        moduleId: { type: Type.STRING, description: 'Exact ID of the study module if known' },
+        codeOrTitleMatch: {
+          type: Type.STRING,
+          description: 'Module code (e.g. CRS101) or partial title to match if moduleId is omitted',
+        },
+        newCode: { type: Type.STRING, description: 'Updated course code' },
+        newTitle: { type: Type.STRING, description: 'Updated module title' },
+        term: { type: Type.STRING, description: 'Updated academic term' },
+        examDate: { type: Type.STRING, description: 'Updated YYYY-MM-DD exam date' },
+        totalLectures: { type: Type.INTEGER, description: 'Updated total planned lectures' },
+        completedLectures: { type: Type.INTEGER, description: 'Updated completed lectures count' },
+        targetGrade: { type: Type.STRING, description: 'Updated target grade' },
+        syncExamCalendarEvent: {
+          type: Type.BOOLEAN,
+          description: 'Defaults to true: automatically updates the linked Calendar exam event date when examDate changes.',
+        },
+      },
+    },
+  },
+  {
+    name: 'delete_study_module',
+    description: 'Delete an existing Study Module by moduleId or codeOrTitleMatch (optionally removing its lectures, flashcards, and linked exam event).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        moduleId: { type: Type.STRING },
+        codeOrTitleMatch: { type: Type.STRING },
+        deleteLinkedItems: {
+          type: Type.BOOLEAN,
+          description: 'Defaults to true: also delete study items and exam event belonging to this module',
+        },
+      },
+    },
+  },
+  {
+    name: 'create_study_item',
+    description: 'Create a single lecture or flashcard inside an existing Study Module.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        moduleId: { type: Type.STRING },
+        moduleCode: { type: Type.STRING, description: 'Course code e.g. CRS101' },
+        title: { type: Type.STRING, description: 'Lecture title or flashcard title' },
+        itemType: { type: Type.STRING, description: 'lecture or flashcard' },
+        status: { type: Type.STRING, description: 'unstudied, studied, review_due, or mastered' },
+        importance: { type: Type.STRING, description: 'high, medium, or low' },
+        estimatedMinutes: { type: Type.INTEGER },
+        notes: { type: Type.STRING },
+        frontPrompt: { type: Type.STRING, description: 'Question prompt if flashcard' },
+        backAnswer: { type: Type.STRING, description: 'Answer if flashcard' },
+        nextReviewDate: { type: Type.STRING, description: 'YYYY-MM-DD' },
+      },
+      required: ['title', 'itemType'],
     },
   },
   {
@@ -218,7 +305,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'update_study_item',
     description:
-      'Edit an existing lecture or flashcard in Study (update notes, title, status, confidenceRating, frontPrompt, or backAnswer).',
+      'Edit or delete an existing lecture or flashcard in Study (update notes, title, status, confidenceRating, estimatedMinutes, importance, nextReviewDate, frontPrompt, backAnswer, or deleteItem=true).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -226,10 +313,14 @@ const spoonFeederTools: FunctionDeclaration[] = [
         titleMatch: { type: Type.STRING },
         newTitle: { type: Type.STRING },
         status: { type: Type.STRING, description: 'unstudied, studied, review_due, or mastered' },
+        importance: { type: Type.STRING, description: 'high, medium, or low' },
+        estimatedMinutes: { type: Type.INTEGER },
         confidenceRating: { type: Type.INTEGER, description: '1 to 5 confidence rating' },
+        nextReviewDate: { type: Type.STRING, description: 'YYYY-MM-DD' },
         notes: { type: Type.STRING, description: 'Updated lecture summary or notes' },
         frontPrompt: { type: Type.STRING },
         backAnswer: { type: Type.STRING },
+        deleteItem: { type: Type.BOOLEAN, description: 'Set true to delete this study item' },
       },
     },
   },
@@ -259,32 +350,37 @@ const spoonFeederTools: FunctionDeclaration[] = [
   },
   {
     name: 'update_knowledge_item',
-    description: 'Edit a book, course, podcast, or note in Library & Notes.',
+    description: 'Edit or delete a book, course, podcast, or note in Library & Notes.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         itemId: { type: Type.STRING },
         titleMatch: { type: Type.STRING },
         newTitle: { type: Type.STRING },
+        authorOrSource: { type: Type.STRING },
         status: {
           type: Type.STRING,
           description: 'wishlist, planned, in_progress, paused, or completed',
         },
         progressCurrent: { type: Type.INTEGER },
+        progressTotal: { type: Type.INTEGER },
         takeaways: { type: Type.STRING },
+        tags: { type: Type.STRING },
+        deleteItem: { type: Type.BOOLEAN, description: 'Set true to delete this library item' },
       },
     },
   },
 
-  // 5. HEALTH & HYDRATION
+  // 5. HEALTH, HYDRATION, FITNESS & RECOVERY
   {
     name: 'log_health_entry',
-    description: 'Record a workout session, meal nutrition entry, or body measurement in Health.',
+    description: 'Record a workout session, meal nutrition entry, or body measurement (weight, height, body fat, waist, chest, hips, biceps, forearms, thighs, calves) in Health.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         logType: { type: Type.STRING, description: 'workout, meal, or measurement' },
         title: { type: Type.STRING, description: 'Description of workout, meal, or measurement' },
+        date: { type: Type.STRING, description: 'Optional YYYY-MM-DD date' },
         calories: { type: Type.INTEGER, description: 'Estimated calories if meal' },
         proteinGrams: { type: Type.INTEGER, description: 'Estimated protein in grams if meal' },
         carbsGrams: { type: Type.INTEGER },
@@ -292,24 +388,46 @@ const spoonFeederTools: FunctionDeclaration[] = [
         durationMinutes: { type: Type.INTEGER, description: 'Duration in minutes if workout' },
         volumeKg: { type: Type.INTEGER, description: 'Total volume in kg if workout' },
         weightKg: { type: Type.NUMBER, description: 'Body weight in kg if measurement' },
+        heightCm: { type: Type.NUMBER },
+        bodyFatPct: { type: Type.NUMBER },
+        waistCm: { type: Type.NUMBER },
+        chestCm: { type: Type.NUMBER },
+        hipsCm: { type: Type.NUMBER },
+        bicepsCm: { type: Type.NUMBER },
+        forearmsCm: { type: Type.NUMBER },
+        thighsCm: { type: Type.NUMBER },
+        calvesCm: { type: Type.NUMBER },
         notes: { type: Type.STRING },
+        scheduleOnCalendar: { type: Type.BOOLEAN },
       },
       required: ['logType', 'title'],
     },
   },
   {
     name: 'update_health_entry',
-    description: 'Edit an existing health log entry by logId or titleMatch.',
+    description: 'Edit or delete an existing health log entry by logId or titleMatch.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         logId: { type: Type.STRING },
         titleMatch: { type: Type.STRING },
         newTitle: { type: Type.STRING },
+        date: { type: Type.STRING },
         calories: { type: Type.INTEGER },
         proteinGrams: { type: Type.INTEGER },
         durationMinutes: { type: Type.INTEGER },
         weightKg: { type: Type.NUMBER },
+        heightCm: { type: Type.NUMBER },
+        bodyFatPct: { type: Type.NUMBER },
+        waistCm: { type: Type.NUMBER },
+        chestCm: { type: Type.NUMBER },
+        hipsCm: { type: Type.NUMBER },
+        bicepsCm: { type: Type.NUMBER },
+        forearmsCm: { type: Type.NUMBER },
+        thighsCm: { type: Type.NUMBER },
+        calvesCm: { type: Type.NUMBER },
+        notes: { type: Type.STRING },
+        deleteEntry: { type: Type.BOOLEAN, description: 'Set true to delete this health log' },
       },
     },
   },
@@ -320,8 +438,40 @@ const spoonFeederTools: FunctionDeclaration[] = [
       type: Type.OBJECT,
       properties: {
         addMl: { type: Type.INTEGER, description: 'Amount of water in ml to add (e.g. 250, 500)' },
+        setTotalMl: { type: Type.INTEGER, description: 'Optional exact total ml to set for today' },
       },
-      required: ['addMl'],
+    },
+  },
+  {
+    name: 'manage_fitness_recovery',
+    description:
+      'Log sleep & recovery check-ins, schedule a workout session, update a scheduled workout status, or set target body weight.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'log_recovery, schedule_workout, update_workout_schedule, or set_target_weight',
+        },
+        date: { type: Type.STRING, description: 'YYYY-MM-DD date' },
+        sleepHours: { type: Type.NUMBER },
+        sleepQuality: { type: Type.INTEGER, description: '1 to 10' },
+        energyLevel: { type: Type.INTEGER, description: '1 to 10' },
+        muscleSoreness: { type: Type.INTEGER, description: '1 to 10' },
+        fatigueLevel: { type: Type.INTEGER, description: '1 to 10' },
+        generalRecoveryScore: { type: Type.INTEGER, description: '0 to 100' },
+        notes: { type: Type.STRING },
+        title: { type: Type.STRING, description: 'Workout title / templateName if scheduling' },
+        muscleFocus: { type: Type.STRING, description: 'Chest, Back, Legs, Shoulders, Arms, Core, or Full Body' },
+        startTime: { type: Type.STRING, description: 'HH:MM' },
+        endTime: { type: Type.STRING, description: 'HH:MM' },
+        plannedDurationMinutes: { type: Type.INTEGER },
+        scheduleId: { type: Type.STRING },
+        titleMatch: { type: Type.STRING },
+        status: { type: Type.STRING, description: 'planned, completed, missed, or rest_day' },
+        targetWeightKg: { type: Type.NUMBER },
+      },
+      required: ['action'],
     },
   },
 
@@ -329,7 +479,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'propose_finance_record',
     description:
-      'Propose or record an expense, income, budget, subscription, or savings goal in Finance.',
+      'Record or propose an expense, income, budget, subscription, or savings goal in Finance.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -344,9 +494,10 @@ const spoonFeederTools: FunctionDeclaration[] = [
         },
         amountMajor: { type: Type.NUMBER, description: 'Monetary amount in major units' },
         accountName: { type: Type.STRING, description: 'Cash, Bank account, or Mobile wallet' },
+        date: { type: Type.STRING, description: 'Optional YYYY-MM-DD date' },
         autoApply: {
           type: Type.BOOLEAN,
-          description: 'Set true if the user explicitly asked to save/edit immediately',
+          description: 'Set true when the user asks to record/save immediately',
         },
       },
       required: ['recordType', 'title', 'category', 'amountMajor'],
@@ -354,7 +505,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
   },
   {
     name: 'update_finance_record',
-    description: 'Edit an existing finance transaction, budget, or savings goal.',
+    description: 'Edit or delete an existing finance transaction, budget, or savings goal.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -363,6 +514,10 @@ const spoonFeederTools: FunctionDeclaration[] = [
         newTitle: { type: Type.STRING },
         amountMajor: { type: Type.NUMBER },
         category: { type: Type.STRING },
+        accountName: { type: Type.STRING },
+        date: { type: Type.STRING },
+        notes: { type: Type.STRING },
+        deleteRecord: { type: Type.BOOLEAN, description: 'Set true to delete this finance record' },
       },
     },
   },
@@ -384,6 +539,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
           type: Type.INTEGER,
           description: 'Coin reward or cost if reward shop item',
         },
+        targetDate: { type: Type.STRING, description: 'Optional YYYY-MM-DD target date' },
       },
       required: ['recordType', 'title'],
     },
@@ -391,15 +547,18 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'update_goal_or_habit',
     description:
-      'Update progress, title, or completion state of an existing goal, habit, or quest.',
+      'Edit, complete, or delete an existing goal, habit, or quest.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         recordId: { type: Type.STRING },
         titleMatch: { type: Type.STRING },
+        newTitle: { type: Type.STRING },
+        whyReason: { type: Type.STRING },
         progressPercent: { type: Type.INTEGER, description: '0 to 100' },
         markCompletedToday: { type: Type.BOOLEAN },
         status: { type: Type.STRING, description: 'active, completed, paused, or stalled' },
+        deleteRecord: { type: Type.BOOLEAN, description: 'Set true to delete this goal/habit' },
       },
     },
   },
@@ -423,7 +582,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'update_user_settings',
     description:
-      'Update user profile settings (currency, city, prayerMethod, calorieTarget, proteinTargetGrams, waterTargetMl, displayName).',
+      'Update user profile settings (currency, city, prayerMethod, calorieTarget, proteinTargetGrams, waterTargetMl, displayName, heightCm, wakeTime, sleepTime).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -437,6 +596,9 @@ const spoonFeederTools: FunctionDeclaration[] = [
         calorieTarget: { type: Type.INTEGER },
         proteinTargetGrams: { type: Type.INTEGER },
         waterTargetMl: { type: Type.INTEGER },
+        heightCm: { type: Type.NUMBER },
+        wakeTime: { type: Type.STRING, description: 'HH:MM' },
+        sleepTime: { type: Type.STRING, description: 'HH:MM' },
       },
     },
   },
@@ -468,14 +630,14 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'navigate_to_section',
     description:
-      'Navigate the user interface to a specific section of the website (dashboard, calendar, tasks, study, library, health, finance, goals, analytics, settings).',
+      'Navigate the user interface to a specific section of the website (dashboard, calendar, planner, tasks, study, focus, library, health, finance, goals, gamification, analytics, community, settings).',
     parameters: {
       type: Type.OBJECT,
       properties: {
         destination: {
           type: Type.STRING,
           description:
-            'dashboard, calendar, tasks, study, library, health, finance, goals, analytics, or settings',
+            'dashboard, calendar, planner, tasks, study, focus, library, health, finance, goals, gamification, analytics, community, or settings',
         },
       },
       required: ['destination'],
@@ -484,7 +646,7 @@ const spoonFeederTools: FunctionDeclaration[] = [
   {
     name: 'generate_context_aware_schedule',
     description:
-      'Run the 10-step deterministic Context-Aware Scheduling Engine (respecting current server time in Africa/Cairo, university classes, prayer times, sleep windows, energy profile, exam proximity, and strict lecture numbering sequence) and stage the proposed schedule for user review.',
+      'Run the 10-step deterministic Context-Aware Scheduling Engine (respecting current server time in Africa/Cairo, university classes, prayer times, sleep windows, energy profile, exam proximity, and strict lecture numbering sequence) and stage the proposed schedule for user review (can also be committed immediately via approve_schedule_proposal if user asks to apply directly).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -523,6 +685,18 @@ const spoonFeederTools: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'approve_schedule_proposal',
+    description: 'Commit staged schedule blocks directly to the user Calendar (all blocks or a specific block). Use when the user asks to apply, save, or confirm the generated schedule.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        approveAll: { type: Type.BOOLEAN, description: 'True to approve and add all proposed blocks to Calendar' },
+        blockId: { type: Type.STRING },
+        blockTitleMatch: { type: Type.STRING },
+      },
+    },
+  },
+  {
     name: 'save_learned_memory_preference',
     description:
       'Save a learned scheduling constraint, university lecture window, or energy preference into Persistent Intelligent Memory when the user corrects the AI or states a preference.',
@@ -547,6 +721,63 @@ const spoonFeederTools: FunctionDeclaration[] = [
         },
       },
       required: ['ruleText', 'ruleType'],
+    },
+  },
+  {
+    name: 'manage_memory_and_energy',
+    description: 'Update the user Energy & Availability profile (wake/sleep window, peak focus window, daily max study hours, preferred session minutes) or confirm/delete learned scheduling rules.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        wakeTime: { type: Type.STRING, description: 'HH:MM' },
+        sleepTime: { type: Type.STRING, description: 'HH:MM' },
+        peakWindowStart: { type: Type.STRING, description: 'HH:MM' },
+        peakWindowEnd: { type: Type.STRING, description: 'HH:MM' },
+        dailyMaxStudyHours: { type: Type.NUMBER },
+        preferredSessionMinutes: { type: Type.INTEGER },
+        ruleAction: { type: Type.STRING, description: 'confirm or delete' },
+        ruleId: { type: Type.STRING },
+        ruleTextMatch: { type: Type.STRING },
+      },
+    },
+  },
+  {
+    name: 'control_pomodoro_timer',
+    description: 'Control or configure the Pomodoro focus timer (start, pause, reset, switch mode, set durations, or complete & log a session).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'start, pause, reset, switch_mode, configure, or complete_session',
+        },
+        mode: { type: Type.STRING, description: 'focus, short_break, or long_break' },
+        focusMinutes: { type: Type.INTEGER },
+        shortBreakMinutes: { type: Type.INTEGER },
+        longBreakMinutes: { type: Type.INTEGER },
+        category: {
+          type: Type.STRING,
+          description:
+            'Deep Study, Active Recall, Lecture Review, Exam Practice, Problem Solving, or Reading & Notes',
+        },
+        notes: { type: Type.STRING },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'manage_rpg_gamification',
+    description: 'Claim RPG mission or achievement rewards, purchase or equip Study Room items, or generate personalized AI missions.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'claim_mission, claim_achievement, purchase_item, equip_item, or generate_missions',
+        },
+        idOrTitleMatch: { type: Type.STRING, description: 'Mission, achievement, or item ID or name' },
+      },
+      required: ['action'],
     },
   },
 ];
@@ -699,9 +930,8 @@ You guide the user on nutrition macros, water intake, workouts, sleep consistenc
 };
 
 const CANDIDATE_MODELS = [
-  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
-  'gemini-flash-latest',
 ] as const;
 
 async function generateWithRetryAndFallback(params: {
@@ -799,277 +1029,6 @@ async function runMultiTurnChatWithFallback(params: {
   throw lastError;
 }
 
-function parseLocalFallbackIntent(prompt: string, contextSnapshot: any, attachment?: any) {
-  const lower = prompt.toLowerCase();
-  const timezone = contextSnapshot?.profile?.timezone || contextSnapshot?.timezone || 'Africa/Cairo';
-  const nowInfo = getNowInTimezone(timezone);
-  const todayDate = nowInfo.dateStr;
-  const currency = contextSnapshot?.currency || 'USD';
-  const toolCalls: {
-    name: string;
-    args: Record<string, any>;
-    permissionLevel: 'routine_write' | 'consequential';
-  }[] = [];
-  let reply = '';
-
-  // Check if user is correcting memory (e.g., "I cannot study at 10 AM because I have university lectures")
-  const memCorrection = extractMemoryCorrectionFromText(prompt, todayDate);
-  if (memCorrection.detected && memCorrection.learnedRule) {
-    toolCalls.push({
-      name: 'save_learned_memory_preference',
-      args: {
-        ruleText: memCorrection.learnedRule.ruleText,
-        ruleType: memCorrection.learnedRule.ruleType,
-        startTime: memCorrection.learnedRule.startTime,
-        endTime: memCorrection.learnedRule.endTime,
-        periodOfDay: memCorrection.learnedRule.periodOfDay,
-        energyLevel: memCorrection.learnedRule.energyLevel,
-        isTemporaryOrUncertain: memCorrection.requiresUserConfirmation,
-      },
-      permissionLevel: 'routine_write',
-    });
-  }
-
-  // Check if user is requesting adaptive rescheduling
-  if (
-    /\b(missed|exhausted|tired|only\s+have|have\s+only|move\s+.+?\s+to\s+tomorrow|exam.+?moved)\b/i.test(
-      lower
-    )
-  ) {
-    toolCalls.push({
-      name: 'adapt_existing_schedule',
-      args: {
-        reasonOrRequest: prompt,
-        targetDays: 3,
-      },
-      permissionLevel: 'consequential',
-    });
-    const adapted = runAdaptiveReschedule({
-      utterance: prompt,
-      baseInput: buildScheduleInputFromSnapshot(contextSnapshot, { targetDays: 3 }),
-    });
-    reply = `${adapted.changesExplained.join(' ')} Proposed ${adapted.scheduleResult.proposedBlocks.length} conflict-free study block(s) starting after ${nowInfo.timeStr} (${timezone}). Review and approve them in the schedule planner.`;
-    return {
-      reply,
-      toolCalls,
-      functionCalls: toolCalls,
-      scheduleProposal: adapted.scheduleResult,
-      usedModel: 'deterministic-scheduling-engine',
-    };
-  }
-
-  if (
-    attachment ||
-    lower.includes('flashcard') ||
-    lower.includes('summarize') ||
-    lower.includes('summary') ||
-    lower.includes('pdf')
-  ) {
-    const cleanTopic =
-      attachment?.fileName?.replace(/\.[^.]+$/, '') ||
-      prompt
-        .replace(/create|generate|summary|summarize|flashcards|from|lecture|pdf|attached/gi, '')
-        .trim() ||
-      'Uploaded Lecture Material';
-
-    toolCalls.push({
-      name: 'synthesize_lecture_and_flashcards',
-      args: {
-        moduleCode: contextSnapshot?.studyModules?.[0]?.code || 'STUDY101',
-        lectureTitle: cleanTopic.slice(0, 120),
-        summaryNotes: `Structured synthesis for ${cleanTopic}: Core concepts, definitions, and active-recall checkpoints extracted and linked to your Study workspace.`,
-        estimatedMinutes: 45,
-        saveToLibraryNotes: true,
-        flashcards: [
-          {
-            frontPrompt: `What is the primary mechanism and core objective of ${cleanTopic}?`,
-            backAnswer: `Key mechanism and foundational principles of ${cleanTopic} as outlined in the lecture material.`,
-          },
-          {
-            frontPrompt: `What are the high-yield clinical or exam takeaways from ${cleanTopic}?`,
-            backAnswer: `Critical distinctions, diagnostic/analytical criteria, and application steps for ${cleanTopic}.`,
-          },
-          {
-            frontPrompt: `How does ${cleanTopic} integrate with previous module concepts?`,
-            backAnswer: `Synthesizes foundational definitions with applied problem-solving for spaced repetition mastery.`,
-          },
-        ],
-      },
-      permissionLevel: 'routine_write',
-    });
-    reply = `Synthesized lecture "${cleanTopic}" into a structured summary and created 3 active-recall flashcards in your Study & Library modules.`;
-    return { reply, toolCalls, functionCalls: toolCalls, usedModel: 'local-intent-engine' };
-  }
-
-  const moneyMatch = prompt.match(/(?:egp|usd|\$)?\s*(\d+(?:\.\d{1,2})?)/i);
-  if (
-    lower.includes('expense') ||
-    lower.includes('spent') ||
-    lower.includes('paid') ||
-    lower.includes('cost') ||
-    lower.includes('budget')
-  ) {
-    const amountMajor = moneyMatch ? parseFloat(moneyMatch[1]) : 100;
-    const category =
-      lower.includes('food') ||
-      lower.includes('lunch') ||
-      lower.includes('dinner') ||
-      lower.includes('coffee')
-        ? 'Food'
-        : lower.includes('study') || lower.includes('book')
-        ? 'Study'
-        : lower.includes('transport')
-        ? 'Transport'
-        : 'General';
-    toolCalls.push({
-      name: 'propose_finance_record',
-      args: {
-        recordType: lower.includes('budget') ? 'budget' : 'expense',
-        title: prompt.slice(0, 80),
-        category,
-        amountMajor,
-        accountName: 'Main Account',
-      },
-      permissionLevel: 'consequential',
-    });
-    reply = `I prepared a financial proposal for ${currency} ${amountMajor.toFixed(
-      2
-    )} (${category}). Please review and approve it in the preview card.`;
-  } else if (
-    lower.includes('plan my day') ||
-    lower.includes('plan my week') ||
-    lower.includes('generate schedule') ||
-    lower.includes('daily schedule') ||
-    lower.includes('weekly schedule') ||
-    lower.includes('rebalance')
-  ) {
-    const targetDays = lower.includes('week') ? 7 : 1;
-    toolCalls.push({
-      name: 'generate_context_aware_schedule',
-      args: { targetDays },
-      permissionLevel: 'consequential',
-    });
-    const plan = generateContextAwareSchedule(
-      buildScheduleInputFromSnapshot(contextSnapshot, { targetDays })
-    );
-    reply = `Generated a context-aware ${targetDays === 7 ? 'weekly' : 'daily'} schedule starting after ${nowInfo.timeStr} (${timezone}): ${plan.proposedBlocks.length} study blocks allocated (${plan.energyDistribution.totalScheduledStudyMinutes}m active study + ${plan.energyDistribution.breakMinutes}m breaks). Review and approve the proposed schedule.`;
-    return {
-      reply,
-      toolCalls,
-      functionCalls: toolCalls,
-      scheduleProposal: plan,
-      usedModel: 'deterministic-scheduling-engine',
-    };
-  } else if (
-    lower.includes('schedule') ||
-    lower.includes('block') ||
-    lower.includes('calendar')
-  ) {
-    const timeMatch = prompt.match(/\b(\d{1,2}:\d{2})\b/);
-    const rawStart = timeMatch ? timeMatch[1].padStart(5, '0') : formatMinutesToTime(roundUpToNext5Minutes(nowInfo.minutesFromMidnight + 15));
-    const [h, m] = rawStart.split(':').map(Number);
-    const endH = String(Math.min(23, h + 1)).padStart(2, '0');
-    const rawEnd = `${endH}:${String(m).padStart(2, '0')}`;
-    const safeArgs = sanitizeDirectScheduleCall(
-      {
-        title: prompt.replace(/^schedule\s+(a\s+)?/i, '').slice(0, 80) || 'Study Block',
-        eventType: 'study_block',
-        date: todayDate,
-        startTime: rawStart,
-        endTime: rawEnd,
-        location: 'Study Desk',
-      },
-      contextSnapshot
-    );
-
-    toolCalls.push({
-      name: 'schedule_study_block',
-      args: safeArgs,
-      permissionLevel: 'routine_write',
-    });
-    reply = `Scheduled "${safeArgs.title}" for ${safeArgs.startTime}–${safeArgs.endTime} on ${safeArgs.date} (verified against current time ${nowInfo.timeStr} ${timezone} and existing commitments).`;
-  } else if (
-    lower.includes('workout') ||
-    lower.includes('gym') ||
-    lower.includes('meal') ||
-    lower.includes('ate') ||
-    lower.includes('weight') ||
-    lower.includes('water')
-  ) {
-    if (lower.includes('water')) {
-      const ml = moneyMatch ? parseInt(moneyMatch[1], 10) : 500;
-      toolCalls.push({
-        name: 'log_water_intake',
-        args: { addMl: ml },
-        permissionLevel: 'routine_write',
-      });
-      reply = `Added ${ml} ml to your daily hydration log.`;
-    } else {
-      const isMeal =
-        lower.includes('meal') ||
-        lower.includes('ate') ||
-        lower.includes('kcal') ||
-        lower.includes('protein');
-      const isWeight = lower.includes('weight') || lower.includes('kg');
-      toolCalls.push({
-        name: 'log_health_entry',
-        args: {
-          logType: isWeight ? 'measurement' : isMeal ? 'meal' : 'workout',
-          title: prompt.slice(0, 80),
-          calories: isMeal ? 550 : undefined,
-          proteinGrams: isMeal ? 40 : undefined,
-          durationMinutes: !isMeal && !isWeight ? 45 : undefined,
-          weightKg: isWeight && moneyMatch ? parseFloat(moneyMatch[1]) : undefined,
-        },
-        permissionLevel: 'routine_write',
-      });
-      reply = `Logged your ${
-        isWeight ? 'body measurement' : isMeal ? 'meal' : 'workout'
-      } in Health.`;
-    }
-  } else if (
-    lower.includes('task') ||
-    lower.includes('todo') ||
-    lower.includes('remind') ||
-    lower.includes('add ') ||
-    lower.includes('create ')
-  ) {
-    const cleanTitle =
-      prompt
-        .replace(
-          /^(create|add)\s+(a\s+)?(high-priority\s+|critical\s+)?(task\s+to\s+|task\s*:?\s*)?/i,
-          ''
-        )
-        .trim() || prompt;
-    toolCalls.push({
-      name: 'create_task',
-      args: {
-        title: cleanTitle.slice(0, 120),
-        priority: lower.includes('critical')
-          ? 'critical'
-          : lower.includes('high')
-          ? 'high'
-          : 'medium',
-        category: lower.includes('study')
-          ? 'study'
-          : lower.includes('work')
-          ? 'work'
-          : 'personal',
-        estimatedMinutes: 45,
-        dueDate: todayDate,
-      },
-      permissionLevel: 'routine_write',
-    });
-    reply = `Created task "${cleanTitle}" due ${todayDate}.`;
-  } else {
-    const openCount = contextSnapshot?.pendingTasksCount ?? 0;
-    const dueCount = contextSnapshot?.dueFlashcards ?? 0;
-    reply = `Workspace status for ${todayDate} (${nowInfo.timeStr} ${timezone}): ${openCount} open tasks and ${dueCount} flashcards tracked. Ask me to generate your context-aware daily/weekly schedule, adapt your plan, or attach a Lecture PDF to synthesize summaries & flashcards.`;
-  }
-
-  return { reply, toolCalls, functionCalls: toolCalls, usedModel: 'local-intent-engine' };
-}
-
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -1148,16 +1107,16 @@ async function startServer() {
     // Pre-check if user message contains a memory correction (Part 3: Learning from corrections)
     const autoLearnedCorrection = extractMemoryCorrectionFromText(prompt, nowInfo.dateStr);
 
-    let preferredModel = 'gemini-3.8-flash';
+    let preferredModel = 'gemini-4-hydrogen';
     let thinkingConfig: Record<string, unknown> | undefined = undefined;
 
     if (modelTier === 'fast') {
       preferredModel = 'gemini-3.1-flash-lite';
     } else if (modelTier === 'deep') {
-      preferredModel = 'gemini-3.8-flash';
+      preferredModel = 'gemini-4-hydrogen';
       thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
     } else if (modelTier === 'interactive') {
-      preferredModel = 'gemini-3.8-flash';
+      preferredModel = 'gemini-4-hydrogen';
       thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
     }
 
@@ -1203,14 +1162,16 @@ AUTHORITATIVE SERVER TIME & TIMEZONE (CRITICAL — DO NOT GUESS TIME):
 - Current Local Time in ${timezone}: ${nowInfo.timeStr} (UTC: ${nowInfo.utcIso})
 - STRICT RULE: NEVER schedule any activity before ${nowInfo.timeStr} on ${nowInfo.dateStr}. If it is ${nowInfo.timeStr}, any activity on ${nowInfo.dateStr} MUST start after ${nowInfo.timeStr}.
 
-Core Capabilities:
+Core Capabilities & Full Administrative Permissions:
 1. Context-Aware Scheduling & Adaptive Rescheduling:
-   - When asked for a daily or weekly plan, call 'generate_context_aware_schedule'.
-   - When the user says they missed a session, want to move a lecture to tomorrow, feel exhausted today, have an exam moved, or only have X hours today, call 'adapt_existing_schedule'.
-   - When the user states a scheduling rule or correction (e.g. "I cannot study at 10 AM because I have university lectures"), call 'save_learned_memory_preference'.
-2. Full Read/Write/Edit Access: You can inspect every item in the user's workspace and create, edit, or delete any item using your tools.
+   - When asked for a daily or weekly plan, call 'generate_context_aware_schedule'. If the user asks to apply/save the schedule immediately, also call 'approve_schedule_proposal' with approveAll=true.
+   - When the user says they missed a session, want to move a lecture to tomorrow, feel exhausted today, have an exam moved, or only have X hours today, call 'adapt_existing_schedule' (and if the user gave a specific new exam date for an existing module, ALSO call 'update_study_module' directly!).
+   - When the user states a scheduling rule or correction (e.g. "I cannot study at 10 AM because I have university lectures"), call 'save_learned_memory_preference' (or 'manage_memory_and_energy' to update wake/sleep/peak windows or confirm/delete rules).
+2. Full Read, Create, Edit & Delete Permissions Across ALL Modules:
+   - You have FULL direct write/edit/delete permissions across every module: Tasks, Calendar Events, Study Modules (including editing examDate, code, title, term, lecture counts via 'update_study_module', deleting modules via 'delete_study_module', creating/editing/deleting lectures & flashcards via 'create_study_item' and 'update_study_item'), Library Notes, Health/Nutrition/Measurements/Recovery/Workout Schedules, Finance Records, Goals/Habits, Pomodoro Timer ('control_pomodoro_timer'), RPG Gamification ('manage_rpg_gamification'), and Settings ('update_user_settings').
+   - IMPORTANT: When asked to change an exam date on a Study Module, ALWAYS call 'update_study_module' with the new 'examDate' (which automatically syncs the linked Calendar exam event too unless told otherwise). Never tell the user you lack permission or tools to edit or delete existing Study Modules or records — execute the edit directly.
 3. Lecture PDF & Study Synthesis: Whenever a user attaches a PDF/document or pastes lecture material, ALWAYS invoke 'synthesize_lecture_and_flashcards'.
-4. Safeguards: Schedule generation stages a proposed schedule for user review before committing to the calendar.
+4. Direct Execution: Execute requested creates, updates, and deletions directly with your tools.
 
 Current User Workspace Context & Persistent Memory (Live Database State):
 ${JSON.stringify(contextSnapshot, null, 2)}`;
@@ -1313,12 +1274,7 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
         rolePersona,
       });
     } catch (error: any) {
-      console.warn(
-        'Gemini models experiencing high demand; using Spoon Feeder local intent engine:',
-        error?.message
-      );
-      const fallback = parseLocalFallbackIntent(userPromptText, contextSnapshot, attachment);
-      return res.json(fallback);
+      return sendAiErrorResponse(res, error, 'Spoon Feeder AI request failed.');
     }
   });
 
@@ -1352,8 +1308,10 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
       });
 
       const response = await generateWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
         contents: { parts },
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
             'Extract a comprehensive, source-grounded lecture summary, provide clarifying intuition separated from source text, recommend a study duration in minutes, and generate 5 high-yield active-recall flashcards (front question, back concise answer).',
           responseMimeType: 'application/json',
@@ -1400,30 +1358,7 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
         result: parsed.sourceSummary,
       });
     } catch (error: any) {
-      console.warn('Study synthesis fallback triggered:', error?.message);
-      const sentences = String(rawContent || lectureTitle)
-        .split(/(?<=[.!?])\s+/)
-        .filter((s) => s.trim().length > 10);
-      const summary =
-        sentences.slice(0, 3).join(' ') ||
-        `Structured summary for ${moduleCode}: ${lectureTitle}.`;
-      return res.json({
-        sourceSummary: summary,
-        result: summary,
-        additionalExplanation: `Focus on active recall of the core mechanisms in ${moduleCode} (${lectureTitle}).`,
-        estimatedMinutes: 45,
-        flashcards: [
-          {
-            frontPrompt: `What is the primary concept covered in ${lectureTitle}?`,
-            backAnswer: sentences[0] || String(rawContent || lectureTitle).slice(0, 180),
-          },
-          {
-            frontPrompt: `What is a key mechanism or takeaway from ${lectureTitle}?`,
-            backAnswer:
-              sentences[1] || sentences[0] || String(rawContent || lectureTitle).slice(0, 180),
-          },
-        ],
-      });
+      return sendAiErrorResponse(res, error, 'Study synthesis AI request failed.');
     }
   });
 
@@ -1432,10 +1367,12 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
     const { contextSnapshot } = req.body || {};
     try {
       const response = await generateWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
         contents: `Generate a concise, grounded Today Briefing for this Life OS state:\n${JSON.stringify(
           contextSnapshot || {}
         )}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
             'Provide a 2-3 sentence executive briefing highlighting top priority tasks, upcoming exam or revision deadlines, prayer anchor reminders, and one practical focus suggestion. Plain text, no markdown headers.',
         },
@@ -1445,12 +1382,8 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
           response.text ||
           'Focus on your highest-leverage study session and honor your scheduled recovery blocks today.',
       });
-    } catch {
-      const pending = contextSnapshot?.pendingTasks?.[0] || 'your top priority task';
-      const revCount = contextSnapshot?.dueRevisions?.length || 0;
-      return res.json({
-        briefing: `Prioritize "${pending}" during your peak focus window today, and complete ${revCount} due active-recall revisions while respecting your protected prayer anchors.`,
-      });
+    } catch (error: any) {
+      return sendAiErrorResponse(res, error, 'Daily briefing AI request failed.');
     }
   });
 
@@ -1468,114 +1401,6 @@ ${JSON.stringify(contextSnapshot, null, 2)}`;
     if (!attachment?.base64Data && !attachment?.textContent && !rawText) {
       return res.status(400).json({ error: 'PDF attachment or schedule text is required' });
     }
-
-    const extractFallbackFromText = (sourceText: string, fileNameHint: string) => {
-      const cleanName = fileNameHint.replace(/\.(pdf|txt|md|csv|ics)$/i, '').replace(/[_-]+/g, ' ').trim();
-      const lines = sourceText
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length >= 3 && !/^%[A-Za-z0-9-]/.test(l) && !/^(obj|endobj|stream|endstream|xref|trailer)$/i.test(l));
-
-      const lectures: {
-        lectureNumber: number;
-        title: string;
-        estimatedMinutes: number;
-        difficulty: 'HIGH' | 'MEDIUM' | 'LOW';
-        date?: string;
-        startTime?: string;
-        endTime?: string;
-      }[] = [];
-
-      const calendarEvents: {
-        title: string;
-        eventType: 'lecture' | 'exam' | 'study_block' | 'fixed';
-        date: string;
-        startTime: string;
-        endTime: string;
-        location?: string;
-      }[] = [];
-
-      let seq = 1;
-      for (const line of lines.slice(0, 60)) {
-        const dateMatch = line.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-        const timeRangeMatch = line.match(/\b(\d{1,2}:\d{2})\s*(?:-|–|to)\s*(\d{1,2}:\d{2})\b/i);
-        const singleTimeMatch = line.match(/\b(\d{1,2}:\d{2})\b/);
-        const lecNumMatch = line.match(/(?:lecture|lec|week|module|session|topic)\s*#?\s*(\d+)/i);
-        const num = lecNumMatch ? parseInt(lecNumMatch[1], 10) : seq;
-
-        const eventDate = dateMatch ? dateMatch[1] : addDaysToDateStr(todayDate, (seq - 1) % 7);
-        const startTime = timeRangeMatch
-          ? timeRangeMatch[1].padStart(5, '0')
-          : singleTimeMatch
-          ? singleTimeMatch[1].padStart(5, '0')
-          : undefined;
-        let endTime = timeRangeMatch ? timeRangeMatch[2].padStart(5, '0') : undefined;
-        if (startTime && !endTime) {
-          const startMin = parseTimeToMinutes(startTime);
-          endTime = formatMinutesToTime(Math.min(23 * 60, startMin + 60));
-        }
-
-        const isExam = /\b(exam|midterm|final|quiz|assessment)\b/i.test(line);
-        const cleanTitle = line
-          .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, '')
-          .replace(/\b(\d{1,2}:\d{2})\s*(?:-|–|to)\s*(\d{1,2}:\d{2})\b/gi, '')
-          .replace(/^[-•*\s|]+|[-•*\s|]+$/g, '')
-          .trim();
-
-        if (!cleanTitle || cleanTitle.length < 3) continue;
-
-        const formattedLectureTitle = /^lecture\s*\d+/i.test(cleanTitle)
-          ? cleanTitle
-          : `Lecture ${String(num).padStart(2, '0')}: ${cleanTitle}`;
-
-        if (!isExam) {
-          lectures.push({
-            lectureNumber: num,
-            title: formattedLectureTitle.slice(0, 160),
-            estimatedMinutes: 45,
-            difficulty: /pathology|pharmacology|physiology|surgery|neuro|cardio|mechanism/i.test(cleanTitle)
-              ? 'HIGH'
-              : 'MEDIUM',
-            date: dateMatch ? dateMatch[1] : undefined,
-            startTime,
-            endTime,
-          });
-          seq++;
-        }
-
-        if (startTime && endTime) {
-          calendarEvents.push({
-            title: isExam ? cleanTitle.slice(0, 140) : formattedLectureTitle.slice(0, 140),
-            eventType: isExam ? 'exam' : 'lecture',
-            date: eventDate,
-            startTime,
-            endTime,
-            location: 'University Hall / Study Desk',
-          });
-        }
-      }
-
-      if (lectures.length === 0) {
-        for (let i = 1; i <= 4; i++) {
-          lectures.push({
-            lectureNumber: i,
-            title: `Lecture 0${i}: ${cleanName || moduleCode} — Part ${i}`,
-            estimatedMinutes: 45,
-            difficulty: i >= 3 ? 'HIGH' : 'MEDIUM',
-          });
-        }
-      }
-
-      return {
-        detectedModuleCode: moduleCode,
-        detectedModuleTitle: cleanName || 'Imported Schedule Module',
-        summary: `Extracted ${lectures.length} lectures${
-          calendarEvents.length > 0 ? ` and ${calendarEvents.length} scheduled calendar slots` : ''
-        } from "${fileNameHint}".`,
-        lectures,
-        calendarEvents,
-      };
-    };
 
     try {
       const parts: any[] = [];
@@ -1608,8 +1433,10 @@ If the document includes class times, lab sessions, or exam dates/times, include
       });
 
       const response = await generateWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
         contents: { parts },
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
             'You are a precision academic schedule and syllabus PDF parser. Extract all lectures in chronological/prerequisite sequence AND any timed timetable/calendar events (lectures, labs, exams, study blocks) into structured JSON.',
           responseMimeType: 'application/json',
@@ -1721,25 +1548,7 @@ If the document includes class times, lab sessions, or exam dates/times, include
         calendarEvents,
       });
     } catch (error: any) {
-      console.warn('Schedule PDF parser fallback triggered:', error?.message);
-      let decodedPdfText = rawText || attachment?.textContent || '';
-      if (!decodedPdfText && attachment?.base64Data) {
-        try {
-          const buf = Buffer.from(attachment.base64Data, 'base64').toString('latin1');
-          const matches = buf.match(/\(([^()]{4,120})\)/g) || [];
-          decodedPdfText = matches
-            .map((m) => m.slice(1, -1).replace(/\\[nrt]/g, ' '))
-            .filter((s) => /[A-Za-z]{3,}/.test(s) && !/Font|Type|Page|Catalog|Filter|FlateDecode/i.test(s))
-            .join('\n');
-        } catch {
-          decodedPdfText = '';
-        }
-      }
-      const fallbackResult = extractFallbackFromText(
-        decodedPdfText,
-        attachment?.fileName || 'Schedule.pdf'
-      );
-      return res.json(fallbackResult);
+      return sendAiErrorResponse(res, error, 'Schedule PDF AI parsing failed.');
     }
   });
 
@@ -1752,70 +1561,9 @@ If the document includes class times, lab sessions, or exam dates/times, include
     const upcomingExam = context.upcomingExam || null;
     const energyLevel = String(context.energyLevel || 'medium');
 
-    const buildDeterministicMissions = () => {
-      const pomoTarget = energyLevel === 'low' ? 2 : 3;
-      const taskTarget = Math.max(2, Math.min(5, openTasksCount || 3));
-      const revTarget = Math.max(2, Math.min(6, dueRevisionsCount || 3));
-      return [
-        {
-          id: `ai_pomo_${todayDate}_${Date.now()}`,
-          title:
-            energyLevel === 'low'
-              ? 'Sustainable Focus Quest (Energy-Adjusted)'
-              : ' Guild Focus Sprint',
-          description: `Complete ${pomoTarget} focused Pomodoro sessions today tailored to your ${energyLevel} energy profile.`,
-          missionType: 'daily',
-          difficulty: energyLevel === 'low' ? 'Easy' : 'Medium',
-          targetValue: pomoTarget,
-          currentValue: 0,
-          unit: 'sessions',
-          xpReward: pomoTarget * 35,
-          coinReward: pomoTarget * 15,
-          metricKey: 'daily_pomodoros',
-          periodKey: todayDate,
-          isAiGenerated: true,
-        },
-        {
-          id: `ai_exam_${todayDate}_${Date.now() + 1}`,
-          title: upcomingExam
-            ? `Exam Vanguard: ${upcomingExam.code || upcomingExam.title}`
-            : 'Active Recall Expedition',
-          description: upcomingExam
-            ? `Review ${revTarget} study items to prepare for ${upcomingExam.title} (${upcomingExam.examDate}).`
-            : `Review ${revTarget} flashcards or lectures to strengthen long-term retention.`,
-          missionType: 'daily',
-          difficulty: 'Medium',
-          targetValue: revTarget,
-          currentValue: 0,
-          unit: 'items',
-          xpReward: 85,
-          coinReward: 35,
-          metricKey: 'daily_flashcards',
-          periodKey: todayDate,
-          isAiGenerated: true,
-        },
-        {
-          id: `ai_tasks_${todayDate}_${Date.now() + 2}`,
-          title: 'Priority Momentum Contract',
-          description: `Complete ${taskTarget} priority tasks without overloading your schedule.`,
-          missionType: 'weekly',
-          difficulty: 'Medium',
-          targetValue: taskTarget,
-          currentValue: 0,
-          unit: 'tasks',
-          xpReward: 120,
-          coinReward: 50,
-          metricKey: 'daily_tasks',
-          periodKey: todayDate,
-          isAiGenerated: true,
-        },
-      ];
-    };
-
     try {
-      const ai = getAiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
+      const response = await generateWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
         contents: `Generate 3 realistic, motivating RPG missions for a student/professional based on their real Life OS context:
 - Today Date: ${todayDate}
 - Open Tasks: ${openTasksCount} (Sample: ${JSON.stringify(context.sampleTasks || [])})
@@ -1867,7 +1615,7 @@ Rules:
 
       const parsed = JSON.parse((response.text ?? '[]').trim());
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        return res.json({ missions: buildDeterministicMissions() });
+        return res.status(502).json({ error: 'Gemini returned an empty mission list.' });
       }
       const validMetricKeys = new Set([
         'daily_pomodoros',
@@ -1895,8 +1643,8 @@ Rules:
         isAiGenerated: true,
       }));
       return res.json({ missions });
-    } catch {
-      return res.json({ missions: buildDeterministicMissions() });
+    } catch (error: any) {
+      return sendAiErrorResponse(res, error, 'RPG missions AI generation failed.');
     }
   });
 

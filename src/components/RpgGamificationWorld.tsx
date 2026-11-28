@@ -240,7 +240,11 @@ export const RpgGamificationWorld: React.FC<RpgGamificationWorldProps> = ({
       const created = await generateAiPersonalizedMissions();
       if (created.length > 0) {
         triggerToast(`Generated ${created.length} personalized AI Guild Contracts!`);
+      } else {
+        triggerToast('No new AI missions were returned.');
       }
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'Failed to generate AI missions.');
     } finally {
       setGeneratingAiMissions(false);
     }

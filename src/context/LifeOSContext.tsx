@@ -558,9 +558,9 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [targetWeightKg, setTargetWeightKgState] = useState<number>(() => {
     try {
       const s = localStorage.getItem('lifeos_fitness_target_weight_v1');
-      return s ? Number(s) || 72 : 72;
+      return s ? Number(s) || 0 : 0;
     } catch {
-      return 72;
+      return 0;
     }
   });
   const [prCelebrationBanner, setPrCelebrationBanner] = useState<string[] | null>(null);
@@ -1337,9 +1337,7 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const nextStabilityDays = Math.max(1, Math.round(prevStability * multiplier * 10) / 10);
     const intervalDays = Math.max(1, Math.round(nextStabilityDays));
 
-    const nextDateObj = new Date();
-    nextDateObj.setDate(nextDateObj.getDate() + intervalDays);
-    const nextReviewDate = nextDateObj.toISOString().split('T')[0];
+    const nextReviewDate = addDaysToDateStr(todayDate, intervalDays);
 
     const newStatus: StudyItemRecord['status'] =
       rating >= 4 && prevReps >= 2 ? 'mastered' : 'studied';
@@ -4093,40 +4091,39 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .filter((m) => m.examDate && m.examDate >= todayDate)
         .sort((a, b) => a.examDate.localeCompare(b.examDate))[0] || null;
 
-    try {
-      const res = await fetch('/api/ai/rpg-missions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contextSnapshot: {
-            todayDate,
-            openTasksCount: openTasksList.length,
-            sampleTasks: openTasksList.slice(0, 4).map((t) => t.title),
-            dueRevisionsCount: dueRevs.length,
-            upcomingExam: upcomingExam
-              ? {
-                  code: upcomingExam.code,
-                  title: upcomingExam.title,
-                  examDate: upcomingExam.examDate,
-                }
-              : null,
-            energyLevel: persistentMemory.userProfile?.afternoonEnergy || 'medium',
-            streakDays: profile?.streakDays ?? 0,
-          },
-        }),
-      });
-      const data = await res.json();
-      const generated: RpgMission[] = Array.isArray(data.missions) ? data.missions : [];
-      if (generated.length > 0) {
-        const nextCustom = [...generated, ...rpgState.customMissions].slice(0, 6);
-        await persistRpgState(
-          { ...rpgState, customMissions: nextCustom },
-          `Generated ${generated.length} AI Personalized RPG Missions`
-        );
-        return generated;
-      }
-    } catch {
-      // ignore network error
+    const res = await fetch('/api/ai/rpg-missions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contextSnapshot: {
+          todayDate,
+          openTasksCount: openTasksList.length,
+          sampleTasks: openTasksList.slice(0, 4).map((t) => t.title),
+          dueRevisionsCount: dueRevs.length,
+          upcomingExam: upcomingExam
+            ? {
+                code: upcomingExam.code,
+                title: upcomingExam.title,
+                examDate: upcomingExam.examDate,
+              }
+            : null,
+          energyLevel: persistentMemory.userProfile?.afternoonEnergy || 'medium',
+          streakDays: profile?.streakDays ?? 0,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error || `Failed to generate AI missions (${res.status})`);
+    }
+    const generated: RpgMission[] = Array.isArray(data.missions) ? data.missions : [];
+    if (generated.length > 0) {
+      const nextCustom = [...generated, ...rpgState.customMissions].slice(0, 6);
+      await persistRpgState(
+        { ...rpgState, customMissions: nextCustom },
+        `Generated ${generated.length} AI Personalized RPG Missions`
+      );
+      return generated;
     }
     return [];
   };
